@@ -17,7 +17,17 @@ def apply_styles() -> None:
 
         .stApp,
         [data-testid="stAppViewContainer"] {
-            background: var(--blush);
+            background-color: var(--blush);
+            background-image: repeating-linear-gradient(
+                115deg,
+                transparent 0 34px,
+                rgba(20, 16, 16, 0.028) 34px 40px,
+                transparent 40px 78px,
+                rgba(20, 16, 16, 0.018) 78px 82px,
+                transparent 82px 132px
+            );
+            background-size: 300px 240px;
+            background-attachment: fixed;
             color: var(--ink);
         }
 
@@ -31,7 +41,51 @@ def apply_styles() -> None:
 
         .block-container {
             max-width: 1080px;
-            padding: 2rem clamp(1rem, 5vw, 3.5rem) 4rem;
+            padding: 11rem clamp(1rem, 5vw, 3.5rem) 4rem;
+        }
+
+        .disco-corner {
+            position: fixed;
+            z-index: 2;
+            top: 2.8rem;
+            right: 1.5rem;
+            width: 150px;
+            height: 110px;
+            pointer-events: none !important;
+        }
+
+        .disco-corner * {
+            pointer-events: none !important;
+        }
+
+        .hanging-ball {
+            transform-box: fill-box;
+            transform-origin: top center;
+            animation: gentle-sway 7s ease-in-out infinite;
+        }
+
+        .hanging-ball.secondary {
+            animation-delay: -2.5s;
+        }
+
+        .twinkle {
+            transform-box: fill-box;
+            transform-origin: center;
+            animation: soft-twinkle 3.2s ease-in-out infinite;
+        }
+
+        .twinkle.secondary {
+            animation-delay: -1.6s;
+        }
+
+        @keyframes gentle-sway {
+            0%, 100% { transform: rotate(-1.5deg); }
+            50% { transform: rotate(1.5deg); }
+        }
+
+        @keyframes soft-twinkle {
+            0%, 100% { opacity: 0.48; }
+            50% { opacity: 0.9; }
         }
 
         html,
@@ -70,6 +124,7 @@ def apply_styles() -> None:
         [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"],
         [data-testid="stForm"],
         [data-testid="stMetric"] {
+            position: relative;
             background: var(--cream) !important;
             border: 1px solid var(--ink) !important;
             border-radius: 14px !important;
@@ -79,6 +134,48 @@ def apply_styles() -> None:
         [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"],
         [data-testid="stForm"] {
             padding: 1rem;
+        }
+
+        [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]::before,
+        [data-testid="stForm"]::before,
+        [data-testid="stMetric"]::before {
+            position: absolute;
+            top: 0;
+            right: 0;
+            left: 0;
+            height: 5px;
+            background-color: var(--cream);
+            background-image: repeating-linear-gradient(
+                112deg,
+                transparent 0 6px,
+                rgba(20, 16, 16, 0.72) 6px 8px,
+                transparent 8px 13px,
+                rgba(20, 16, 16, 0.42) 13px 15px,
+                transparent 15px 20px
+            );
+            content: "";
+            pointer-events: none !important;
+        }
+
+        [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]::after,
+        [data-testid="stForm"]::after,
+        [data-testid="stMetric"]::after {
+            position: absolute;
+            right: 0;
+            bottom: 0;
+            left: 0;
+            height: 6px;
+            background-color: var(--cream);
+            background-image: radial-gradient(
+                ellipse at center,
+                transparent 30%,
+                rgba(20, 16, 16, 0.66) 40% 49%,
+                transparent 58%
+            );
+            background-size: 16px 7px;
+            content: "";
+            opacity: 0.72;
+            pointer-events: none !important;
         }
 
         [data-testid="stDataFrame"],
@@ -151,7 +248,14 @@ def apply_styles() -> None:
 
         @media (max-width: 640px) {
             .block-container {
-                padding: 1.25rem 0.85rem 2rem;
+                padding: 8.5rem 0.85rem 2rem;
+            }
+
+            .disco-corner {
+                top: 2.8rem;
+                right: 0.7rem;
+                width: 88px;
+                height: 68px;
             }
 
             h1 {
@@ -184,7 +288,55 @@ def apply_styles() -> None:
                 min-height: 2.8rem;
             }
         }
+
+        @media (prefers-reduced-motion: reduce) {
+            .hanging-ball,
+            .twinkle {
+                animation: none !important;
+            }
+
+            .stButton > button,
+            .stFormSubmitButton > button {
+                transition: none !important;
+            }
+        }
         </style>
+        <div class="disco-corner" aria-hidden="true">
+            <svg viewBox="0 0 180 130" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <radialGradient id="mirror-ball" cx="32%" cy="28%" r="75%">
+                        <stop offset="0" stop-color="#FBF5EC"/>
+                        <stop offset=".58" stop-color="#E8C4C4"/>
+                        <stop offset="1" stop-color="#7B0A1E"/>
+                    </radialGradient>
+                    <pattern id="mirror-tiles" width="8" height="8" patternUnits="userSpaceOnUse">
+                        <path d="M0 0H8M0 0V8" fill="none" stroke="#141010" stroke-opacity=".3" stroke-width=".7"/>
+                    </pattern>
+                    <clipPath id="large-ball-clip"><circle cx="48" cy="58" r="20"/></clipPath>
+                    <clipPath id="small-ball-clip"><circle cx="120" cy="48" r="14"/></clipPath>
+                </defs>
+                <g class="hanging-ball">
+                    <path d="M48 0V37" fill="none" stroke="#141010" stroke-width="1.2"/>
+                    <circle cx="48" cy="58" r="20" fill="url(#mirror-ball)" stroke="#141010" stroke-width="1.2"/>
+                    <g clip-path="url(#large-ball-clip)">
+                        <rect x="27" y="37" width="42" height="42" fill="url(#mirror-tiles)"/>
+                    </g>
+                    <path d="M37 48A13 13 0 0 1 49 40" fill="none" stroke="#FBF5EC" stroke-opacity=".85" stroke-width="2"/>
+                </g>
+                <g class="hanging-ball secondary">
+                    <path d="M120 0V33" fill="none" stroke="#141010" stroke-width="1"/>
+                    <circle cx="120" cy="48" r="14" fill="url(#mirror-ball)" stroke="#141010" stroke-width="1"/>
+                    <g clip-path="url(#small-ball-clip)">
+                        <rect x="105" y="33" width="30" height="30" fill="url(#mirror-tiles)"/>
+                    </g>
+                    <path d="M113 41A8 8 0 0 1 121 36" fill="none" stroke="#FBF5EC" stroke-opacity=".85" stroke-width="1.5"/>
+                </g>
+                <path class="twinkle" d="M93 71L96 79L104 82L96 85L93 93L90 85L82 82L90 79Z" fill="#7B0A1E"/>
+                <path class="twinkle secondary" d="M151 37L153 43L159 45L153 47L151 53L149 47L143 45L149 43Z" fill="#141010"/>
+                <circle cx="78" cy="30" r="1.7" fill="#7B0A1E"/>
+                <circle cx="156" cy="70" r="1.4" fill="#7B0A1E"/>
+            </svg>
+        </div>
         """,
         unsafe_allow_html=True,
     )
