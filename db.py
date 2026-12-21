@@ -9,6 +9,12 @@ from typing import Any, Iterator
 
 DATABASE_PATH = Path(__file__).resolve().with_name("study_planner.db")
 DEFAULT_TASK_TITLES = ("LeetCode", "Striver")
+DEFAULT_HABITS = (
+    "Drink water",
+    "Sleep by 11",
+    "Exercise",
+    "Read 20 minutes",
+)
 
 QUESTION_PLAN_DEFAULTS = (
     ("LeetCode", 150, 2, 3),
@@ -104,6 +110,43 @@ def create_tables() -> None:
                 task_date TEXT NOT NULL,
                 title TEXT NOT NULL COLLATE NOCASE,
                 PRIMARY KEY (task_date, title)
+            );
+
+            CREATE TABLE IF NOT EXISTS planner_metadata (
+                meta_key TEXT PRIMARY KEY,
+                meta_value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS habits (
+                habit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                habit_name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            );
+
+            CREATE TABLE IF NOT EXISTS habit_checks (
+                habit_id INTEGER NOT NULL,
+                habit_date TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+                PRIMARY KEY (habit_id, habit_date),
+                FOREIGN KEY (habit_id) REFERENCES habits (habit_id)
+                    ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS weekly_planner (
+                week_start TEXT PRIMARY KEY,
+                learning_skills TEXT NOT NULL DEFAULT '',
+                big_goal TEXT NOT NULL DEFAULT '',
+                intention TEXT NOT NULL DEFAULT '',
+                wins TEXT NOT NULL DEFAULT '',
+                grateful_for TEXT NOT NULL DEFAULT ''
+            );
+
+            CREATE TABLE IF NOT EXISTS weekly_items (
+                item_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                week_start TEXT NOT NULL,
+                list_type TEXT NOT NULL
+                    CHECK (list_type IN ('errands', 'leetcode')),
+                title TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
             );
             """
         )
@@ -450,6 +493,179 @@ def delete_task(task_id: int) -> bool:
         )
         cursor = connection.execute(
             "DELETE FROM tasks WHERE task_id = ?", (task_id,)
+        )
+        return cursor.rowcount > 0
+
+
+def ensure_default_habits() -> None:
+    """Create the sample habits once, without restoring deleted habits."""
+    with _connection() as connection:
+        initialized = connection.execute(
+            """
+            SELECT 1 FROM planner_metadata
+            WHERE meta_key = 'default_habits_seeded'
+            """
+        ).fetchone()
+        if initialized is not None:
+            return
+
+        connection.executemany(
+            "INSERT OR IGNORE INTO habits (habit_name) VALUES (?)",
+            ((habit_name,) for habit_name in DEFAULT_HABITS),
+        )
+        connection.execute(
+            """
+            INSERT INTO planner_metadata (meta_key, meta_value)
+            VALUES ('default_habits_seeded', '1')
+            """
+        )
+
+
+def list_habits() -> list[dict[str, Any]]:
+    """Return habits in the order they were added."""
+    with _connection() as connection:
+        rows = connection.execute(
+            "SELECT habit_id, habit_name FROM habits ORDER BY habit_id"
+        ).fetchall()
+        return _as_dicts(rows)
+
+
+def list_habit_checks(
+    start_date: str, end_date: str
+) -> list[dict[str, Any]]:
+    """Return habit checkboxes in a date range."""
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT habit_id, habit_date, done
+            FROM habit_checks
+            WHERE habit_date BETWEEN ? AND ?
+            ORDER BY habit_date, habit_id
+            """,
+            (start_date, end_date),
+        ).fetchall()
+        return _as_dicts(rows)
+
+
+def set_habit_check(habit_id: int, habit_date: str, done: bool) -> None:
+    """Save a habit's done state for one date."""
+    with _connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO habit_checks (habit_id, habit_date, done)
+            VALUES (?, ?, ?)
+            ON CONFLICT (habit_id, habit_date)
+            DO UPDATE SET done = excluded.done
+            """,
+            (habit_id, habit_date, int(done)),
+        )
+
+
+def get_weekly_planner(week_start: str) -> dict[str, Any]:
+    """Return weekly notes, or blank fields if the week has none yet."""
+    with _connection() as connection:
+        row = connection.execute(
+            """
+            SELECT week_start, learning_skills, big_goal,
+                   intention, wins, grateful_for
+            FROM weekly_planner
+            WHERE week_start = ?
+            """,
+            (week_start,),
+        ).fetchone()
+        if row is not None:
+            return dict(row)
+        return {
+            "week_start": week_start,
+            "learning_skills": "",
+            "big_goal": "",
+            "intention": "",
+            "wins": "",
+            "grateful_for": "",
+        }
+
+
+def save_weekly_planner(
+    week_start: str,
+    learning_skills: str,
+    big_goal: str,
+    intention: str,
+    wins: str,
+    grateful_for: str,
+) -> None:
+    """Save or replace notes for one week."""
+    with _connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO weekly_planner (
+                week_start, learning_skills, big_goal,
+                intention, wins, grateful_for
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (week_start)
+            DO UPDATE SET
+                learning_skills = excluded.learning_skills,
+                big_goal = excluded.big_goal,
+                intention = excluded.intention,
+                wins = excluded.wins,
+                grateful_for = excluded.grateful_for
+            """,
+            (
+                week_start,
+                learning_skills,
+                big_goal,
+                intention,
+                wins,
+                grateful_for,
+            ),
+        )
+
+
+def add_weekly_item(week_start: str, list_type: str, title: str) -> int:
+    """Add an item to a week's errands or LeetCode list."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO weekly_items (week_start, list_type, title)
+            VALUES (?, ?, ?)
+            """,
+            (week_start, list_type, title),
+        )
+        return cursor.lastrowid
+
+
+def list_weekly_items(
+    week_start: str, list_type: str
+) -> list[dict[str, Any]]:
+    """Return items from one weekly list."""
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT item_id, week_start, list_type, title, done
+            FROM weekly_items
+            WHERE week_start = ? AND list_type = ?
+            ORDER BY item_id
+            """,
+            (week_start, list_type),
+        ).fetchall()
+        return _as_dicts(rows)
+
+
+def update_weekly_item_done(item_id: int, done: bool) -> bool:
+    """Set a weekly item's done state and report whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            "UPDATE weekly_items SET done = ? WHERE item_id = ?",
+            (int(done), item_id),
+        )
+        return cursor.rowcount > 0
+
+
+def delete_weekly_item(item_id: int) -> bool:
+    """Delete a weekly item and report whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            "DELETE FROM weekly_items WHERE item_id = ?", (item_id,)
         )
         return cursor.rowcount > 0
 

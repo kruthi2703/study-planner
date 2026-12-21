@@ -364,6 +364,164 @@ def _render_study_log(day_key: str, today: date) -> None:
             st.rerun()
 
 
+def _render_weekly_item_list(
+    week_start: str, list_type: str, heading: str
+) -> None:
+    """Render one checklist for the selected week."""
+    st.subheader(heading)
+    with st.expander(
+        f"Add to {heading}",
+        key=f"weekly_item_expander_{week_start}_{list_type}",
+    ):
+        with st.form(key=f"weekly_item_form_{week_start}_{list_type}"):
+            title = st.text_input(
+                "Item",
+                key=f"weekly_item_title_{week_start}_{list_type}",
+            )
+            submitted = st.form_submit_button(
+                "Add item",
+                key=f"weekly_item_submit_{week_start}_{list_type}",
+            )
+
+        if submitted:
+            clean_title = title.strip()
+            if not clean_title:
+                st.error("Enter an item.")
+            else:
+                db.add_weekly_item(week_start, list_type, clean_title)
+
+    items = db.list_weekly_items(week_start, list_type)
+    if not items:
+        st.caption("Nothing on this list yet.")
+        return
+
+    for item in items:
+        item_columns = st.columns([4, 1])
+        is_done = item_columns[0].checkbox(
+            item["title"],
+            value=bool(item["done"]),
+            key=f"weekly_item_done_{item['item_id']}",
+        )
+        if is_done != bool(item["done"]):
+            if not db.update_weekly_item_done(item["item_id"], is_done):
+                st.error("The weekly item could not be updated.")
+
+        if item_columns[1].button(
+            "Delete",
+            key=f"weekly_item_delete_{item['item_id']}",
+        ):
+            if db.delete_weekly_item(item["item_id"]):
+                st.rerun()
+            else:
+                st.error("The weekly item could not be deleted.")
+
+
+def _render_weekly_dashboard(week_start: date, week_days: list[date]) -> None:
+    """Render the weekly habits, lists, and reflection below the calendar."""
+    week_key = week_start.isoformat()
+    week_end = week_days[-1].isoformat()
+
+    with st.container(border=True, key=f"weekly-dashboard-{week_key}"):
+        st.header("Weekly check-in")
+        st.subheader("Habit tracker")
+        st.caption("Check off each habit for every day of this week.")
+
+        habits = db.list_habits()
+        checks = {
+            (row["habit_id"], row["habit_date"]): bool(row["done"])
+            for row in db.list_habit_checks(week_key, week_end)
+        }
+        if not habits:
+            st.info("No habits to track yet.")
+        for habit in habits:
+            st.markdown(f"**{habit['habit_name']}**")
+            day_columns = st.columns(7)
+            for column, day in zip(day_columns, week_days):
+                day_key = day.isoformat()
+                old_value = checks.get((habit["habit_id"], day_key), False)
+                is_done = column.checkbox(
+                    day.strftime("%a %d"),
+                    value=old_value,
+                    key=f"habit_check_{habit['habit_id']}_{day_key}",
+                    help=f"{habit['habit_name']} on {day_key}",
+                )
+                if is_done != old_value:
+                    db.set_habit_check(habit["habit_id"], day_key, is_done)
+
+        notes = db.get_weekly_planner(week_key)
+        st.subheader("Learning skills & big goal")
+        with st.form(key=f"weekly_skills_form_{week_key}"):
+            learning_skills = st.text_area(
+                "Learning skills",
+                value=notes["learning_skills"],
+                key=f"weekly_learning_skills_{week_key}",
+            )
+            big_goal = st.text_input(
+                "Big goal this week",
+                value=notes["big_goal"],
+                key=f"weekly_big_goal_{week_key}",
+            )
+            save_skills = st.form_submit_button(
+                "Save skills and goal",
+                key=f"weekly_skills_submit_{week_key}",
+            )
+
+        if save_skills:
+            db.save_weekly_planner(
+                week_key,
+                learning_skills.strip(),
+                big_goal.strip(),
+                notes["intention"],
+                notes["wins"],
+                notes["grateful_for"],
+            )
+            st.success("Learning skills and goal saved.")
+
+        errands_column, problems_column = st.columns(2)
+        with errands_column:
+            _render_weekly_item_list(
+                week_key, "errands", "Life & errands"
+            )
+        with problems_column:
+            _render_weekly_item_list(
+                week_key, "leetcode", "LeetCode problems"
+            )
+
+        notes = db.get_weekly_planner(week_key)
+        st.subheader("Weekly reflection")
+        with st.form(key=f"weekly_reflection_form_{week_key}"):
+            intention = st.text_area(
+                "Intention",
+                value=notes["intention"],
+                key=f"weekly_intention_{week_key}",
+            )
+            wins = st.text_area(
+                "Wins",
+                value=notes["wins"],
+                key=f"weekly_wins_{week_key}",
+            )
+            grateful_for = st.text_area(
+                "Grateful for",
+                value=notes["grateful_for"],
+                key=f"weekly_grateful_{week_key}",
+            )
+            save_reflection = st.form_submit_button(
+                "Save reflection",
+                key=f"weekly_reflection_submit_{week_key}",
+            )
+
+        if save_reflection:
+            db.save_weekly_planner(
+                week_key,
+                notes["learning_skills"],
+                notes["big_goal"],
+                intention.strip(),
+                wins.strip(),
+                grateful_for.strip(),
+            )
+            st.success("Weekly reflection saved.")
+
+
 def _render_exam_countdown(subjects: list[dict[str, Any]], today: date) -> None:
     """Show each subject's exam date and days remaining."""
     st.header("Days remaining to each exam")
@@ -525,6 +683,8 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
 
             _render_day_items(day_key)
             _render_study_log(day_key, today)
+
+    _render_weekly_dashboard(week_start, week_days)
 
 
 def _render_subjects_and_sessions() -> None:
@@ -1138,6 +1298,7 @@ def _render_progress(subjects: list[dict[str, Any]]) -> None:
 
 db.create_tables()
 db.ensure_question_plan_defaults()
+db.ensure_default_habits()
 today = date.today()
 db.rollover_unfinished_tasks(today.isoformat())
 subjects = db.list_subjects()
