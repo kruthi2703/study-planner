@@ -141,6 +141,96 @@ def apply_styles() -> None:
             box-shadow: 5px 5px 0 var(--cherry) !important;
         }
 
+        .today-task-progress {
+            display: flex;
+            align-items: center;
+            gap: 1.25rem;
+            width: fit-content;
+            max-width: 100%;
+            margin: 0 0 1.5rem;
+            padding: 1rem 1.4rem;
+            background: var(--cream);
+            border: 1px solid var(--ink);
+            border-radius: 16px;
+            box-shadow: 4px 4px 0 var(--ink);
+        }
+
+        .today-task-ring {
+            position: relative;
+            flex: 0 0 150px;
+            width: 150px;
+            height: 150px;
+        }
+
+        .today-task-ring svg {
+            width: 100%;
+            height: 100%;
+        }
+
+        .today-task-ring-track,
+        .today-task-ring-value {
+            fill: none;
+            stroke-width: 11;
+        }
+
+        .today-task-ring-track {
+            stroke: rgba(123, 10, 30, 0.16);
+        }
+
+        .today-task-ring-value {
+            stroke: var(--cherry);
+            stroke-linecap: round;
+        }
+
+        .today-task-ring-center {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 0.1rem;
+            pointer-events: none;
+        }
+
+        .today-task-ring-center strong {
+            color: var(--cherry);
+            font-family: "Playfair Display", serif;
+            font-size: 2.2rem;
+            line-height: 1;
+        }
+
+        .today-task-ring-center span,
+        .today-task-progress-copy span {
+            color: var(--ink);
+            font-size: 0.85rem;
+        }
+
+        .today-task-progress-copy {
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+        }
+
+        .today-task-progress-copy strong {
+            color: var(--ink);
+            font-family: "Playfair Display", serif;
+            font-size: 1.15rem;
+            font-style: italic;
+        }
+
+        .task-carried-over {
+            display: inline-block;
+            margin-left: 0.4rem;
+            padding: 0.1rem 0.45rem;
+            color: var(--cream);
+            background: var(--cherry);
+            border: 1px solid var(--ink);
+            border-radius: 999px;
+            font-size: 0.7rem;
+            font-weight: 700;
+        }
+
         .week-day-title {
             display: flex;
             align-items: center;
@@ -300,6 +390,17 @@ def apply_styles() -> None:
                 right: 0.7rem;
                 width: 88px;
                 height: 68px;
+            }
+
+            .today-task-progress {
+                gap: 0.8rem;
+                padding: 0.75rem 1rem;
+            }
+
+            .today-task-ring {
+                flex-basis: 118px;
+                width: 118px;
+                height: 118px;
             }
 
             h1 {

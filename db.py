@@ -2,11 +2,13 @@
 
 import sqlite3
 from contextlib import contextmanager
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 
 
 DATABASE_PATH = Path(__file__).resolve().with_name("study_planner.db")
+DEFAULT_TASK_TITLES = ("LeetCode", "Striver")
 
 QUESTION_PLAN_DEFAULTS = (
     ("LeetCode", 150, 2, 3),
@@ -76,7 +78,10 @@ def create_tables() -> None:
                 task_date TEXT NOT NULL,
                 title TEXT NOT NULL,
                 category TEXT NOT NULL,
-                done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+                done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1)),
+                task_source TEXT NOT NULL DEFAULT 'manual',
+                carried_over INTEGER NOT NULL DEFAULT 0
+                    CHECK (carried_over IN (0, 1))
             );
 
             CREATE TABLE IF NOT EXISTS study_log (
@@ -94,6 +99,32 @@ def create_tables() -> None:
                 weekday_target INTEGER NOT NULL CHECK (weekday_target >= 0),
                 weekend_target INTEGER NOT NULL CHECK (weekend_target >= 0)
             );
+
+            CREATE TABLE IF NOT EXISTS task_suppressions (
+                task_date TEXT NOT NULL,
+                title TEXT NOT NULL COLLATE NOCASE,
+                PRIMARY KEY (task_date, title)
+            );
+            """
+        )
+        task_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(tasks)")
+        }
+        if "task_source" not in task_columns:
+            connection.execute(
+                "ALTER TABLE tasks ADD COLUMN task_source "
+                "TEXT NOT NULL DEFAULT 'manual'"
+            )
+        if "carried_over" not in task_columns:
+            connection.execute(
+                "ALTER TABLE tasks ADD COLUMN carried_over "
+                "INTEGER NOT NULL DEFAULT 0 CHECK (carried_over IN (0, 1))"
+            )
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS unique_default_task_per_day
+            ON tasks (task_date, title)
+            WHERE task_source = 'default'
             """
         )
 
@@ -347,16 +378,30 @@ def delete_event(event_id: int) -> bool:
 
 
 def add_task(
-    task_date: str, title: str, category: str, done: bool = False
+    task_date: str,
+    title: str,
+    category: str,
+    done: bool = False,
+    task_source: str = "manual",
+    carried_over: bool = False,
 ) -> int:
     """Add a task and return its new ID."""
     with _connection() as connection:
         cursor = connection.execute(
             """
-            INSERT INTO tasks (task_date, title, category, done)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO tasks (
+                task_date, title, category, done, task_source, carried_over
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (task_date, title, category, int(done)),
+            (
+                task_date,
+                title,
+                category,
+                int(done),
+                task_source,
+                int(carried_over),
+            ),
         )
         return cursor.lastrowid
 
@@ -366,7 +411,8 @@ def list_tasks(task_date: str) -> list[dict[str, Any]]:
     with _connection() as connection:
         rows = connection.execute(
             """
-            SELECT task_id, task_date, title, category, done
+            SELECT task_id, task_date, title, category, done,
+                   task_source, carried_over
             FROM tasks
             WHERE task_date = ?
             ORDER BY task_id
@@ -389,10 +435,122 @@ def update_task_done(task_id: int, done: bool) -> bool:
 def delete_task(task_id: int) -> bool:
     """Delete a task and say whether it was found."""
     with _connection() as connection:
+        task = connection.execute(
+            "SELECT task_date, title FROM tasks WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()
+        if task is None:
+            return False
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO task_suppressions (task_date, title)
+            VALUES (?, ?)
+            """,
+            (task["task_date"], task["title"]),
+        )
         cursor = connection.execute(
             "DELETE FROM tasks WHERE task_id = ?", (task_id,)
         )
         return cursor.rowcount > 0
+
+
+def ensure_default_tasks(
+    start_date: str,
+    end_date: str,
+    today: str,
+    exam_dates: set[str],
+) -> None:
+    """Create missing weekday defaults in a date range, except on exams."""
+    first_day = max(date.fromisoformat(start_date), date.fromisoformat(today))
+    last_day = date.fromisoformat(end_date)
+    if first_day > last_day:
+        return
+
+    with _connection() as connection:
+        current_day = first_day
+        while current_day <= last_day:
+            day_key = current_day.isoformat()
+            if current_day.weekday() < 5 and day_key not in exam_dates:
+                for title in DEFAULT_TASK_TITLES:
+                    suppressed = connection.execute(
+                        """
+                        SELECT 1 FROM task_suppressions
+                        WHERE task_date = ? AND title = ?
+                        """,
+                        (day_key, title),
+                    ).fetchone()
+                    existing = connection.execute(
+                        """
+                        SELECT 1 FROM tasks
+                        WHERE task_date = ? AND title = ? COLLATE NOCASE
+                        """,
+                        (day_key, title),
+                    ).fetchone()
+                    if suppressed is None and existing is None:
+                        connection.execute(
+                            """
+                            INSERT INTO tasks (
+                                task_date, title, category, task_source
+                            )
+                            VALUES (?, ?, 'Study', 'default')
+                            """,
+                            (day_key, title),
+                        )
+            current_day += timedelta(days=1)
+
+
+def rollover_unfinished_tasks(today: str) -> None:
+    """Move unfinished past tasks to today and mark them as carried over."""
+    with _connection() as connection:
+        old_tasks = connection.execute(
+            """
+            SELECT task_id, title, task_source
+            FROM tasks
+            WHERE task_date < ? AND done = 0
+            ORDER BY task_date, task_id
+            """,
+            (today,),
+        ).fetchall()
+        for task in old_tasks:
+            if task["task_source"] == "default":
+                existing_default = connection.execute(
+                    """
+                    SELECT task_id, done
+                    FROM tasks
+                    WHERE task_date = ? AND title = ?
+                      AND task_source = 'default' AND task_id != ?
+                    """,
+                    (today, task["title"], task["task_id"]),
+                ).fetchone()
+                if existing_default is not None:
+                    if not existing_default["done"]:
+                        connection.execute(
+                            "UPDATE tasks SET carried_over = 1 WHERE task_id = ?",
+                            (existing_default["task_id"],),
+                        )
+                        connection.execute(
+                            "DELETE FROM tasks WHERE task_id = ?",
+                            (task["task_id"],),
+                        )
+                    else:
+                        connection.execute(
+                            """
+                            UPDATE tasks
+                            SET task_date = ?, task_source = 'rollover',
+                                carried_over = 1
+                            WHERE task_id = ?
+                            """,
+                            (today, task["task_id"]),
+                        )
+                    continue
+            connection.execute(
+                """
+                UPDATE tasks
+                SET task_date = ?, carried_over = 1
+                WHERE task_id = ?
+                """,
+                (today, task["task_id"]),
+            )
 
 
 def save_study_log(

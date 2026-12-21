@@ -1,5 +1,6 @@
 from datetime import date, time, timedelta
 from html import escape
+from math import pi
 from typing import Any
 
 import streamlit as st
@@ -53,6 +54,41 @@ def _update_session(
 def _monday_of(day: date) -> date:
     """Return the Monday in the same week as the given date."""
     return day - timedelta(days=day.weekday())
+
+
+def _render_today_task_progress(today: date) -> None:
+    """Show today's completed-task percentage in a large progress ring."""
+    tasks = db.list_tasks(today.isoformat())
+    task_count = len(tasks)
+    done_count = sum(bool(task["done"]) for task in tasks)
+    percentage = round(done_count / task_count * 100) if task_count else 0
+    circumference = 2 * pi * 62
+    dash_length = circumference * percentage / 100
+
+    st.markdown(
+        f"""
+        <div class="today-task-progress" role="img"
+             aria-label="Today's tasks: {done_count} of {task_count} done, {percentage}%">
+            <div class="today-task-ring">
+                <svg viewBox="0 0 160 160" aria-hidden="true">
+                    <circle class="today-task-ring-track" cx="80" cy="80" r="62"/>
+                    <circle class="today-task-ring-value" cx="80" cy="80" r="62"
+                            transform="rotate(-90 80 80)"
+                            stroke-dasharray="{dash_length:.2f} {circumference:.2f}"/>
+                </svg>
+                <div class="today-task-ring-center">
+                    <strong>{percentage}%</strong>
+                    <span>done today</span>
+                </div>
+            </div>
+            <div class="today-task-progress-copy">
+                <strong>Today's task progress</strong>
+                <span>{done_count} of {task_count} tasks completed</span>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def _render_day_items(day_key: str) -> None:
@@ -115,6 +151,8 @@ def _render_day_items(day_key: str) -> None:
                 st.error("Enter a task.")
             else:
                 db.add_task(day_key, clean_title, task_category)
+                st.session_state["task_notice"] = "Task added."
+                st.rerun()
 
     tasks = db.list_tasks(day_key)
     done_count = 0
@@ -129,7 +167,7 @@ def _render_day_items(day_key: str) -> None:
         stored_done = bool(task["done"])
         if is_done != stored_done:
             if db.update_task_done(task["task_id"], is_done):
-                stored_done = is_done
+                st.rerun()
             else:
                 st.error("The task could not be updated.")
         done_count += stored_done
@@ -137,10 +175,16 @@ def _render_day_items(day_key: str) -> None:
         category_color = TASK_CATEGORY_COLORS.get(
             task["category"], "#141010"
         )
+        carried_over_badge = (
+            '<span class="task-carried-over">Carried over</span>'
+            if task["carried_over"]
+            else ""
+        )
         task_columns[1].markdown(
             f'<span style="color:{category_color};" aria-hidden="true">●</span> '
             f'{escape(task["title"])} '
-            f'<span>({escape(task["category"])})</span>',
+            f'<span>({escape(task["category"])})</span> '
+            f"{carried_over_badge}",
             unsafe_allow_html=True,
         )
         if task_columns[2].button(
@@ -201,6 +245,71 @@ def _render_day_items(day_key: str) -> None:
                     st.error("The deadline could not be updated.")
     else:
         st.caption("No deadlines due this day.")
+
+
+def _render_date_range_task_form(today: date) -> None:
+    """Add one task for every date in an inclusive date range."""
+    with st.expander(
+        "Add task for date range", key="date_range_task_expander"
+    ):
+        with st.form(key="date_range_task_form"):
+            title = st.text_input("Task title", key="date_range_task_title")
+            category = st.selectbox(
+                "Task category",
+                TASK_CATEGORIES,
+                key="date_range_task_category",
+            )
+            start_day = st.date_input(
+                "Start date",
+                value=today,
+                key="date_range_task_start",
+            )
+            end_day = st.date_input(
+                "End date",
+                value=today,
+                key="date_range_task_end",
+            )
+            submitted = st.form_submit_button(
+                "Add tasks", key="date_range_task_submit"
+            )
+
+        if not submitted:
+            return
+
+        clean_title = title.strip()
+        if not clean_title:
+            st.error("Enter a task title.")
+            return
+        if end_day < start_day:
+            st.error("The end date must be on or after the start date.")
+            return
+
+        added_count = 0
+        for offset in range((end_day - start_day).days + 1):
+            task_day = (start_day + timedelta(days=offset)).isoformat()
+            existing_tasks = db.list_tasks(task_day)
+            duplicate = any(
+                task["title"].casefold() == clean_title.casefold()
+                and task["category"].casefold() == category.casefold()
+                for task in existing_tasks
+            )
+            if not duplicate:
+                db.add_task(
+                    task_day,
+                    clean_title,
+                    category,
+                    task_source="date_range",
+                )
+                added_count += 1
+
+        db.rollover_unfinished_tasks(today.isoformat())
+        if added_count:
+            st.session_state["task_notice"] = (
+                f"Added task for {added_count} day(s)."
+            )
+            st.rerun()
+        else:
+            st.info("Matching tasks already exist for those dates.")
 
 
 def _render_study_log(day_key: str, today: date) -> None:
@@ -331,6 +440,13 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
     week_days = [week_start + timedelta(days=offset) for offset in range(7)]
     week_end = week_days[-1]
     st.caption(f"{week_start.isoformat()} to {week_end.isoformat()}")
+    exam_dates = {subject["exam_date"] for subject in subjects}
+    db.ensure_default_tasks(
+        week_start.isoformat(),
+        week_end.isoformat(),
+        today.isoformat(),
+        exam_dates,
+    )
 
     weekly_totals = {category: 0 for category in STUDY_LOG_CATEGORIES}
     for row in db.list_study_logs(
@@ -343,6 +459,8 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
     total_columns = st.columns(len(STUDY_LOG_CATEGORIES))
     for column, category in zip(total_columns, STUDY_LOG_CATEGORIES):
         column.metric(category, f"{weekly_totals[category]} questions")
+
+    _render_date_range_task_form(today)
 
     if week_start <= today <= week_end:
         display_days = [today] + [day for day in week_days if day != today]
@@ -1020,20 +1138,31 @@ def _render_progress(subjects: list[dict[str, Any]]) -> None:
 
 db.create_tables()
 db.ensure_question_plan_defaults()
+today = date.today()
+db.rollover_unfinished_tasks(today.isoformat())
+subjects = db.list_subjects()
+current_week_end = _monday_of(today) + timedelta(days=6)
+db.ensure_default_tasks(
+    today.isoformat(),
+    current_week_end.isoformat(),
+    today.isoformat(),
+    {subject["exam_date"] for subject in subjects},
+)
 
 st.title("My Study Planner")
+_render_today_task_progress(today)
 for notice_key in (
     "session_status_notice",
     "subject_notice",
     "study_session_notice",
     "study_log_notice",
+    "task_notice",
 ):
     notice = st.session_state.pop(notice_key, None)
     if notice:
         st.success(notice)
 
-subjects = db.list_subjects()
-_render_exam_countdown(subjects, date.today())
+_render_exam_countdown(subjects, today)
 
 week_tab, subjects_tab, progress_tab = st.tabs(
     ["Week", "Subjects & sessions", "Progress"],
