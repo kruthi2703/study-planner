@@ -23,7 +23,7 @@ def _connection() -> Iterator[sqlite3.Connection]:
 
 
 def create_tables() -> None:
-    """Create the three planner tables if they do not already exist."""
+    """Create planner tables if they do not already exist."""
     with _connection() as connection:
         connection.executescript(
             """
@@ -51,6 +51,11 @@ def create_tables() -> None:
                 title TEXT NOT NULL,
                 due_date TEXT NOT NULL,
                 done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+            );
+
+            CREATE TABLE IF NOT EXISTS daily_focus (
+                focus_date TEXT PRIMARY KEY,
+                focus_text TEXT NOT NULL
             );
             """
         )
@@ -236,6 +241,35 @@ def delete_deadline(deadline_id: int) -> bool:
             "DELETE FROM deadlines WHERE deadline_id = ?", (deadline_id,)
         )
         return cursor.rowcount > 0
+
+
+def save_daily_focus(focus_date: str, focus_text: str) -> None:
+    """Save or replace the focus text for one date."""
+    with _connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO daily_focus (focus_date, focus_text)
+            VALUES (?, ?)
+            ON CONFLICT (focus_date)
+            DO UPDATE SET focus_text = excluded.focus_text
+            """,
+            (focus_date, focus_text),
+        )
+
+
+def list_daily_focus(start_date: str, end_date: str) -> list[dict[str, Any]]:
+    """Return saved focus text between two dates, inclusive."""
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT focus_date, focus_text
+            FROM daily_focus
+            WHERE focus_date BETWEEN ? AND ?
+            ORDER BY focus_date
+            """,
+            (start_date, end_date),
+        ).fetchall()
+        return _as_dicts(rows)
 
 
 if __name__ == "__main__":

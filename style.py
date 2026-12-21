@@ -136,6 +136,50 @@ def apply_styles() -> None:
             padding: 1rem;
         }
 
+        [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"].st-key-week-day-today {
+            border: 2px solid var(--cherry) !important;
+            box-shadow: 5px 5px 0 var(--cherry) !important;
+        }
+
+        .week-day-title {
+            display: flex;
+            align-items: center;
+            gap: 0.7rem;
+            min-height: 2.8rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .week-day-title svg {
+            width: 2.7rem;
+            height: 2.7rem;
+            flex: 0 0 2.7rem;
+            fill: none;
+            stroke: var(--cherry);
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            stroke-width: 1.7;
+            pointer-events: none;
+        }
+
+        .week-day-title h3 {
+            margin: 0;
+        }
+
+        .week-today-badge {
+            display: inline-block;
+            margin-left: 0.45rem;
+            padding: 0.18rem 0.55rem;
+            color: var(--cream);
+            background: var(--cherry);
+            border: 1px solid var(--ink);
+            border-radius: 999px;
+            font-family: "DM Sans", sans-serif;
+            font-size: 0.68rem;
+            font-style: normal;
+            font-weight: 700;
+            vertical-align: middle;
+        }
+
         [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]::before,
         [data-testid="stForm"]::before,
         [data-testid="stMetric"]::before {
