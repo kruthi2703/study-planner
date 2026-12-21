@@ -31,6 +31,9 @@ TASK_CATEGORY_COLORS = {
     "Personal": "#526D91",
 }
 STUDY_LOG_CATEGORIES = ["LeetCode", "Striver", "Maths practice"]
+QUESTION_CATEGORIES = tuple(
+    category for category, _, _, _ in db.QUESTION_PLAN_DEFAULTS
+)
 
 
 def _update_session(
@@ -747,13 +750,235 @@ def _render_subjects_and_sessions() -> None:
         st.info("No study sessions planned yet.")
 
 
+def _daily_question_target(
+    category: str,
+    day: date,
+    plan: dict[str, Any],
+    exam_dates: set[date],
+) -> int:
+    """Return a category's target for a date, respecting exam restrictions."""
+    if day in exam_dates:
+        return 0
+
+    exam_soon = any(
+        0 < (exam_day - day).days <= 7 for exam_day in exam_dates
+    )
+    if exam_soon and category != "Maths practice":
+        return 0
+
+    target_key = "weekend_target" if day.weekday() >= 5 else "weekday_target"
+    return int(plan[target_key])
+
+
+def _question_finish_date(
+    category: str,
+    remaining: int,
+    logged_today: int,
+    plan: dict[str, Any],
+    start_date: date,
+    exam_dates: set[date],
+) -> date | None:
+    """Find the earliest finish date from weekday/weekend rates and exams."""
+    if remaining <= 0:
+        return start_date
+
+    weekday_target = int(plan["weekday_target"])
+    weekend_target = int(plan["weekend_target"])
+    weekly_target = weekday_target * 5 + weekend_target * 2
+    if weekly_target == 0:
+        return None
+
+    blocked_dates: set[date] = set()
+    for exam_day in exam_dates:
+        if exam_day < start_date:
+            continue
+        blocked_dates.add(exam_day)
+        if category != "Maths practice":
+            blocked_dates.update(
+                exam_day - timedelta(days=offset)
+                for offset in range(1, 8)
+                if exam_day - timedelta(days=offset) >= start_date
+            )
+
+    def base_target(day: date) -> int:
+        return weekend_target if day.weekday() >= 5 else weekday_target
+
+    lost_to_exams = sum(base_target(day) for day in blocked_dates)
+    remaining_today_target = _daily_question_target(
+        category, start_date, plan, exam_dates
+    )
+    today_already_counted = min(logged_today, remaining_today_target)
+    lost_questions = lost_to_exams + today_already_counted
+
+    def scheduled_total(day_count: int) -> int:
+        full_weeks, extra_days = divmod(day_count, 7)
+        total = full_weeks * weekly_target
+        for offset in range(extra_days):
+            total += base_target(
+                start_date + timedelta(days=full_weeks * 7 + offset)
+            )
+
+        last_day = start_date + timedelta(days=day_count - 1)
+        total -= sum(
+            base_target(day)
+            for day in blocked_dates
+            if day <= last_day
+        )
+        if day_count:
+            total -= today_already_counted
+        return total
+
+    max_days = (date.max - start_date).days + 1
+    high = max(
+        1,
+        ((remaining + lost_questions + weekly_target - 1) // weekly_target)
+        * 7,
+    )
+    high = min(high, max_days)
+    if scheduled_total(high) < remaining:
+        return None
+
+    low = 1
+    while low < high:
+        middle = (low + high) // 2
+        if scheduled_total(middle) >= remaining:
+            high = middle
+        else:
+            low = middle + 1
+
+    return start_date + timedelta(days=low - 1)
+
+
+def _render_question_countdown(subjects: list[dict[str, Any]]) -> None:
+    """Show remaining questions, today's target, and estimated finish dates."""
+    st.header("Question countdown")
+    plans = {
+        plan["category"]: plan for plan in db.list_question_plans()
+    }
+
+    with st.expander("Edit question plan", key="question_plan_expander"):
+        with st.form(key="question_plan_form"):
+            edited_plans: dict[str, dict[str, int]] = {}
+            for index, category in enumerate(QUESTION_CATEGORIES):
+                plan = plans[category]
+                st.markdown(f"**{category}**")
+                columns = st.columns(3)
+                edited_plans[category] = {
+                    "questions_left": columns[0].number_input(
+                        "Starting questions left",
+                        min_value=0,
+                        value=int(plan["questions_left"]),
+                        key=f"question_plan_left_{index}",
+                    ),
+                    "weekday_target": columns[1].number_input(
+                        "Per weekday",
+                        min_value=0,
+                        value=int(plan["weekday_target"]),
+                        key=f"question_plan_weekday_{index}",
+                    ),
+                    "weekend_target": columns[2].number_input(
+                        "Per weekend day",
+                        min_value=0,
+                        value=int(plan["weekend_target"]),
+                        key=f"question_plan_weekend_{index}",
+                    ),
+                }
+
+            submitted = st.form_submit_button(
+                "Save question plan", key="save_question_plan"
+            )
+
+        if submitted:
+            all_updated = True
+            for category, values in edited_plans.items():
+                if not db.update_question_plan(
+                    category,
+                    values["questions_left"],
+                    values["weekday_target"],
+                    values["weekend_target"],
+                ):
+                    all_updated = False
+                    st.error(f"Could not update the {category} plan.")
+            if all_updated:
+                st.success("Question plan saved.")
+            plans = {
+                plan["category"]: plan for plan in db.list_question_plans()
+            }
+
+    today = date.today()
+    exam_dates = {
+        date.fromisoformat(subject["exam_date"])
+        for subject in subjects
+    }
+    logged_totals = {category: 0 for category in QUESTION_CATEGORIES}
+    logged_today = {category: 0 for category in QUESTION_CATEGORIES}
+    for row in db.list_study_logs("0001-01-01", "9999-12-31"):
+        category = row["category"]
+        if category in logged_totals:
+            logged_totals[category] += row["questions_done"]
+            if row["log_date"] == today.isoformat():
+                logged_today[category] += row["questions_done"]
+
+    rows = []
+    for category in QUESTION_CATEGORIES:
+        plan = plans[category]
+        remaining = max(
+            0, int(plan["questions_left"]) - logged_totals[category]
+        )
+        today_target = _daily_question_target(
+            category, today, plan, exam_dates
+        )
+        today_target = min(
+            remaining,
+            max(0, today_target - logged_today[category]),
+        )
+        if remaining == 0:
+            finish_label = "Complete"
+        elif (
+            int(plan["weekday_target"]) == 0
+            and int(plan["weekend_target"]) == 0
+        ):
+            finish_label = "No daily target"
+        else:
+            finish_date = _question_finish_date(
+                category,
+                remaining,
+                logged_today[category],
+                plan,
+                today,
+                exam_dates,
+            )
+            finish_label = (
+                finish_date.isoformat()
+                if finish_date is not None
+                else "Beyond date range"
+            )
+
+        rows.append(
+            {
+                "Category": category,
+                "Remaining": remaining,
+                "Today's target": today_target,
+                "Finish date": finish_label,
+            }
+        )
+
+    st.dataframe(
+        rows,
+        hide_index=True,
+        width="stretch",
+        key="question_countdown_table",
+    )
+
+
 def _render_progress(subjects: list[dict[str, Any]]) -> None:
-    """Show planned and actual study totals."""
+    """Show planned/actual study totals and question countdown."""
     st.header("Planned vs actual study time")
     sessions = db.list_study_sessions()
 
     if not sessions:
         st.info("Add a study session to compare planned and actual study time.")
+        _render_question_countdown(subjects)
         return
 
     totals_by_subject = {
@@ -790,9 +1015,11 @@ def _render_progress(subjects: list[dict[str, Any]]) -> None:
     planned_column.metric("Total planned", f"{total_planned} min")
     actual_column.metric("Total actual", f"{total_actual} min")
     percentage_column.metric("Percentage achieved", percentage)
+    _render_question_countdown(subjects)
 
 
 db.create_tables()
+db.ensure_question_plan_defaults()
 
 st.title("My Study Planner")
 for notice_key in (

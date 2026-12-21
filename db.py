@@ -8,6 +8,12 @@ from typing import Any, Iterator
 
 DATABASE_PATH = Path(__file__).resolve().with_name("study_planner.db")
 
+QUESTION_PLAN_DEFAULTS = (
+    ("LeetCode", 150, 2, 3),
+    ("Striver", 180, 3, 5),
+    ("Maths practice", 200, 10, 15),
+)
+
 
 @contextmanager
 def _connection() -> Iterator[sqlite3.Connection]:
@@ -80,6 +86,13 @@ def create_tables() -> None:
                     CHECK (questions_done >= 0),
                 notes TEXT NOT NULL DEFAULT '',
                 PRIMARY KEY (log_date, category)
+            );
+
+            CREATE TABLE IF NOT EXISTS question_plan (
+                category TEXT PRIMARY KEY,
+                questions_left INTEGER NOT NULL CHECK (questions_left >= 0),
+                weekday_target INTEGER NOT NULL CHECK (weekday_target >= 0),
+                weekend_target INTEGER NOT NULL CHECK (weekend_target >= 0)
             );
             """
         )
@@ -417,6 +430,52 @@ def list_study_logs(
             (start_date, end_date),
         ).fetchall()
         return _as_dicts(rows)
+
+
+def ensure_question_plan_defaults() -> None:
+    """Insert default question plans without replacing saved settings."""
+    with _connection() as connection:
+        connection.executemany(
+            """
+            INSERT OR IGNORE INTO question_plan (
+                category, questions_left, weekday_target, weekend_target
+            )
+            VALUES (?, ?, ?, ?)
+            """,
+            QUESTION_PLAN_DEFAULTS,
+        )
+
+
+def list_question_plans() -> list[dict[str, Any]]:
+    """Return all question plan settings."""
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT category, questions_left, weekday_target, weekend_target
+            FROM question_plan
+            ORDER BY category
+            """
+        ).fetchall()
+        return _as_dicts(rows)
+
+
+def update_question_plan(
+    category: str,
+    questions_left: int,
+    weekday_target: int,
+    weekend_target: int,
+) -> bool:
+    """Update a category's remaining questions and daily targets."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE question_plan
+            SET questions_left = ?, weekday_target = ?, weekend_target = ?
+            WHERE category = ?
+            """,
+            (questions_left, weekday_target, weekend_target, category),
+        )
+        return cursor.rowcount > 0
 
 
 if __name__ == "__main__":
