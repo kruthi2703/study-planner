@@ -1,4 +1,5 @@
-from datetime import date, timedelta
+from datetime import date, time, timedelta
+from html import escape
 from typing import Any
 
 import streamlit as st
@@ -21,6 +22,15 @@ DAY_DOODLES = (
     """<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5c4 0 5 9 9 10s11-4 13 0-5 9-5 13 7 9 4 13-11-1-14 1-4 8-8 8-5-9-9-10-11 4-13 0 5-9 5-13-7-9-4-13 11 1 14-1 4-8 8-8Z" transform="translate(0 -3) scale(.9)"/><circle cx="24" cy="24" r="4"/></svg>""",
 )
 
+TASK_CATEGORIES = ["Study", "College", "Assignment", "Health", "Personal"]
+TASK_CATEGORY_COLORS = {
+    "Study": "#7B0A1E",
+    "College": "#B36B00",
+    "Assignment": "#79528F",
+    "Health": "#37785D",
+    "Personal": "#526D91",
+}
+
 
 def _update_session(
     session: dict[str, Any], actual_minutes: int, status: str
@@ -39,6 +49,154 @@ def _update_session(
 def _monday_of(day: date) -> date:
     """Return the Monday in the same week as the given date."""
     return day - timedelta(days=day.weekday())
+
+
+def _render_day_items(day_key: str) -> None:
+    """Render events, tasks, and deadlines for one day."""
+    st.subheader("Events")
+    with st.expander("Add event", key=f"event_expander_{day_key}"):
+        with st.form(key=f"event_form_{day_key}"):
+            event_time = st.time_input(
+                "Time",
+                value=time(9, 0),
+                key=f"event_time_{day_key}",
+            )
+            event_title = st.text_input(
+                "What",
+                key=f"event_title_{day_key}",
+            )
+            event_submitted = st.form_submit_button(
+                "Add event",
+                key=f"event_submit_{day_key}",
+            )
+
+        if event_submitted:
+            clean_title = event_title.strip()
+            if not clean_title:
+                st.error("Enter what the event is.")
+            else:
+                db.add_event(
+                    day_key,
+                    event_time.strftime("%H:%M"),
+                    clean_title,
+                )
+
+    events = db.list_events(day_key)
+    if events:
+        for event in events:
+            st.write(f"{event['event_time']} — {event['title']}")
+    else:
+        st.caption("No events for this day.")
+
+    st.subheader("Tasks")
+    with st.expander("Add task", key=f"task_expander_{day_key}"):
+        with st.form(key=f"task_form_{day_key}"):
+            task_title = st.text_input(
+                "Task",
+                key=f"task_title_{day_key}",
+            )
+            task_category = st.selectbox(
+                "Category",
+                TASK_CATEGORIES,
+                key=f"task_category_{day_key}",
+            )
+            task_submitted = st.form_submit_button(
+                "Add task",
+                key=f"task_submit_{day_key}",
+            )
+
+        if task_submitted:
+            clean_title = task_title.strip()
+            if not clean_title:
+                st.error("Enter a task.")
+            else:
+                db.add_task(day_key, clean_title, task_category)
+
+    tasks = db.list_tasks(day_key)
+    done_count = 0
+    for task in tasks:
+        task_columns = st.columns([0.6, 4, 0.9])
+        is_done = task_columns[0].checkbox(
+            f"Mark {task['title']} done",
+            value=bool(task["done"]),
+            key=f"task_done_{task['task_id']}",
+            label_visibility="collapsed",
+        )
+        stored_done = bool(task["done"])
+        if is_done != stored_done:
+            if db.update_task_done(task["task_id"], is_done):
+                stored_done = is_done
+            else:
+                st.error("The task could not be updated.")
+        done_count += stored_done
+
+        category_color = TASK_CATEGORY_COLORS.get(
+            task["category"], "#141010"
+        )
+        task_columns[1].markdown(
+            f'<span style="color:{category_color};" aria-hidden="true">●</span> '
+            f'{escape(task["title"])} '
+            f'<span>({escape(task["category"])})</span>',
+            unsafe_allow_html=True,
+        )
+        if task_columns[2].button(
+            "Delete",
+            key=f"task_delete_{task['task_id']}",
+        ):
+            if db.delete_task(task["task_id"]):
+                st.rerun()
+            else:
+                st.error("The task could not be deleted.")
+
+    if not tasks:
+        st.caption("No tasks for this day.")
+    task_progress = done_count / len(tasks) if tasks else 0.0
+    st.progress(
+        task_progress,
+        text=f"{done_count} of {len(tasks)} tasks done",
+    )
+
+    st.subheader("Deadlines")
+    with st.expander("Add deadline", key=f"deadline_expander_{day_key}"):
+        with st.form(key=f"deadline_form_{day_key}"):
+            deadline_title = st.text_input(
+                "Deadline",
+                key=f"deadline_title_{day_key}",
+            )
+            deadline_submitted = st.form_submit_button(
+                "Add deadline",
+                key=f"deadline_submit_{day_key}",
+            )
+
+        if deadline_submitted:
+            clean_title = deadline_title.strip()
+            if not clean_title:
+                st.error("Enter a deadline.")
+            else:
+                db.add_deadline(clean_title, day_key)
+
+    deadlines = [
+        deadline
+        for deadline in db.list_deadlines()
+        if deadline["due_date"] == day_key
+    ]
+    if deadlines:
+        for deadline in deadlines:
+            is_done = st.checkbox(
+                f"{deadline['title']} — due today",
+                value=bool(deadline["done"]),
+                key=f"deadline_done_{deadline['deadline_id']}",
+            )
+            if is_done != bool(deadline["done"]):
+                if not db.update_deadline(
+                    deadline["deadline_id"],
+                    deadline["title"],
+                    deadline["due_date"],
+                    is_done,
+                ):
+                    st.error("The deadline could not be updated.")
+    else:
+        st.caption("No deadlines due this day.")
 
 
 def _render_exam_countdown(subjects: list[dict[str, Any]], today: date) -> None:
@@ -178,6 +336,8 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
                     )
             else:
                 st.caption("No study sessions planned for this day.")
+
+            _render_day_items(day_key)
 
 
 def _render_subjects_and_sessions() -> None:

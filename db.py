@@ -57,6 +57,21 @@ def create_tables() -> None:
                 focus_date TEXT PRIMARY KEY,
                 focus_text TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS events (
+                event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_date TEXT NOT NULL,
+                event_time TEXT NOT NULL,
+                title TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS tasks (
+                task_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_date TEXT NOT NULL,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+            );
             """
         )
 
@@ -270,6 +285,92 @@ def list_daily_focus(start_date: str, end_date: str) -> list[dict[str, Any]]:
             (start_date, end_date),
         ).fetchall()
         return _as_dicts(rows)
+
+
+def add_event(event_date: str, event_time: str, title: str) -> int:
+    """Add an event and return its new ID."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO events (event_date, event_time, title)
+            VALUES (?, ?, ?)
+            """,
+            (event_date, event_time, title),
+        )
+        return cursor.lastrowid
+
+
+def list_events(event_date: str) -> list[dict[str, Any]]:
+    """Return one day's events in time order."""
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT event_id, event_date, event_time, title
+            FROM events
+            WHERE event_date = ?
+            ORDER BY event_time, event_id
+            """,
+            (event_date,),
+        ).fetchall()
+        return _as_dicts(rows)
+
+
+def delete_event(event_id: int) -> bool:
+    """Delete an event and say whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            "DELETE FROM events WHERE event_id = ?", (event_id,)
+        )
+        return cursor.rowcount > 0
+
+
+def add_task(
+    task_date: str, title: str, category: str, done: bool = False
+) -> int:
+    """Add a task and return its new ID."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO tasks (task_date, title, category, done)
+            VALUES (?, ?, ?, ?)
+            """,
+            (task_date, title, category, int(done)),
+        )
+        return cursor.lastrowid
+
+
+def list_tasks(task_date: str) -> list[dict[str, Any]]:
+    """Return one day's tasks in the order they were added."""
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT task_id, task_date, title, category, done
+            FROM tasks
+            WHERE task_date = ?
+            ORDER BY task_id
+            """,
+            (task_date,),
+        ).fetchall()
+        return _as_dicts(rows)
+
+
+def update_task_done(task_id: int, done: bool) -> bool:
+    """Set a task's done state and say whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            "UPDATE tasks SET done = ? WHERE task_id = ?",
+            (int(done), task_id),
+        )
+        return cursor.rowcount > 0
+
+
+def delete_task(task_id: int) -> bool:
+    """Delete a task and say whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            "DELETE FROM tasks WHERE task_id = ?", (task_id,)
+        )
+        return cursor.rowcount > 0
 
 
 if __name__ == "__main__":
