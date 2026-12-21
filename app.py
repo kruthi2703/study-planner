@@ -27,6 +27,44 @@ status_notice = st.session_state.pop("session_status_notice", None)
 if status_notice:
     st.success(status_notice)
 
+subject_notice = st.session_state.pop("subject_notice", None)
+if subject_notice:
+    st.success(subject_notice)
+
+subjects = db.list_subjects()
+today = date.today()
+st.header("Days remaining to each exam")
+
+if subjects:
+    exam_subjects = sorted(
+        subjects,
+        key=lambda subject: (
+            date.fromisoformat(subject["exam_date"]) < today,
+            abs((date.fromisoformat(subject["exam_date"]) - today).days),
+        ),
+    )
+
+    for subject in exam_subjects:
+        exam_day = date.fromisoformat(subject["exam_date"])
+        days_left = (exam_day - today).days
+        with st.container(border=True):
+            st.subheader(subject["subject_name"])
+            st.write(f"Exam date: {exam_day.isoformat()}")
+            if days_left < 0:
+                days_label = "Exam over"
+            elif days_left == 0:
+                days_label = "Exam today"
+            else:
+                unit = "day" if days_left == 1 else "days"
+                days_label = f"{days_left} {unit} left"
+
+            if 0 <= days_left <= 7:
+                st.warning(days_label)
+            else:
+                st.write(days_label)
+else:
+    st.info("Add a subject below to see the days remaining to its exam.")
+
 st.header("Add subjects with exam dates")
 
 with st.form("add_subject_form"):
@@ -56,7 +94,8 @@ if submitted:
             st.error(error)
     else:
         db.add_subject(clean_name, exam_date.isoformat(), priority)
-        st.success(f"Added {clean_name}.")
+        st.session_state["subject_notice"] = f"Added {clean_name}."
+        st.rerun()
 
 subjects = sorted(db.list_subjects(), key=lambda subject: subject["exam_date"])
 st.header("Subjects")
