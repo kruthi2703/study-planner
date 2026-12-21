@@ -1,13 +1,32 @@
 from datetime import date
+from typing import Any
 
 import streamlit as st
 
 import db
 
 
+def _update_session(
+    session: dict[str, Any], actual_minutes: int, status: str
+) -> bool:
+    return db.update_study_session(
+        session["session_id"],
+        session["subject_id"],
+        session["planned_date"],
+        session["planned_minutes"],
+        actual_minutes,
+        session["topic"],
+        status,
+    )
+
+
 db.create_tables()
 
 st.title("My Study Planner")
+status_notice = st.session_state.pop("session_status_notice", None)
+if status_notice:
+    st.success(status_notice)
+
 st.header("Add subjects with exam dates")
 
 with st.form("add_subject_form"):
@@ -185,27 +204,91 @@ if recordable_sessions:
         value=int(selected_session["actual_minutes"]),
         step=1,
         key=f"actual_minutes_{selected_session_id}",
+        disabled=selected_session["status"] == "Missed",
     )
 
-    if st.button("Save time"):
-        if actual_minutes <= 0:
+    if selected_session["status"] == "Missed":
+        st.info("Reset this session to Planned before recording study time.")
+
+    if st.button("Save time", disabled=selected_session["status"] == "Missed"):
+        if selected_session["status"] == "Missed":
+            st.error("Missed sessions cannot have study time recorded.")
+        elif actual_minutes <= 0:
             st.error("Actual minutes must be greater than zero.")
         elif actual_minutes > 1440:
             st.error("Actual minutes cannot be more than 1440.")
-        elif db.update_study_session(
-            selected_session["session_id"],
-            selected_session["subject_id"],
-            selected_session["planned_date"],
-            selected_session["planned_minutes"],
-            actual_minutes,
-            selected_session["topic"],
-            selected_session["status"],
+        elif _update_session(
+            selected_session, actual_minutes, selected_session["status"]
         ):
             st.success("Actual study time saved.")
         else:
             st.error("The study session could not be updated.")
 else:
     st.info("No sessions dated today or earlier are available to record.")
+
+sessions = db.list_study_sessions()
+st.header("Mark sessions Completed or Missed")
+status_sessions = [
+    session
+    for session in sessions
+    if date.fromisoformat(session["planned_date"]) <= date.today()
+]
+
+if status_sessions:
+    subjects_by_id = {subject["subject_id"]: subject for subject in subjects}
+    status_session_by_id = {
+        session["session_id"]: session for session in status_sessions
+    }
+    selected_status_session_id = st.selectbox(
+        "Choose a session to update",
+        list(status_session_by_id),
+        format_func=lambda session_id: (
+            f"{subjects_by_id[status_session_by_id[session_id]['subject_id']]['subject_name']} "
+            f"- {status_session_by_id[session_id]['topic']} "
+            f"- {status_session_by_id[session_id]['planned_date']} "
+            f"- {status_session_by_id[session_id]['status']}"
+        ),
+    )
+    selected_status_session = status_session_by_id[selected_status_session_id]
+    completed_column, missed_column, reset_column = st.columns(3)
+
+    if completed_column.button("Mark completed"):
+        if selected_status_session["actual_minutes"] <= 0:
+            st.error(
+                "Record actual study time first. If this session is Missed, "
+                "reset it to Planned before recording time."
+            )
+        elif _update_session(
+            selected_status_session,
+            selected_status_session["actual_minutes"],
+            "Completed",
+        ):
+            st.session_state["session_status_notice"] = "Session marked Completed."
+            st.rerun()
+        else:
+            st.error("The session status could not be updated.")
+
+    if missed_column.button("Mark missed"):
+        if _update_session(selected_status_session, 0, "Missed"):
+            st.session_state["session_status_notice"] = (
+                "Session marked Missed; actual minutes set to 0."
+            )
+            st.rerun()
+        else:
+            st.error("The session status could not be updated.")
+
+    if reset_column.button("Reset to planned"):
+        if _update_session(
+            selected_status_session,
+            selected_status_session["actual_minutes"],
+            "Planned",
+        ):
+            st.session_state["session_status_notice"] = "Session reset to Planned."
+            st.rerun()
+        else:
+            st.error("The session status could not be updated.")
+else:
+    st.info("No sessions dated today or earlier are available to update.")
 
 sessions = db.list_study_sessions()
 if sessions:
@@ -219,7 +302,7 @@ if sessions:
                 "Topic": session["topic"],
                 "Planned minutes": session["planned_minutes"],
                 "Actual minutes": session["actual_minutes"],
-                "Status": session["status"],
+                "Session status": session["status"],
             }
             for session in sessions
         ],
