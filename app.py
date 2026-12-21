@@ -106,3 +106,73 @@ elif st.session_state.get("pending_delete_subject_id") is not None:
     st.session_state.pop("pending_delete_subject_id", None)
 else:
     st.info("No subjects yet. Add one using the form above.")
+
+st.header("Plan study sessions")
+
+if subjects:
+    subject_by_id = {subject["subject_id"]: subject for subject in subjects}
+    subject_ids = list(subject_by_id)
+
+    with st.form("plan_session_form"):
+        planned_subject_id = st.selectbox(
+            "Subject",
+            subject_ids,
+            format_func=lambda subject_id: subject_by_id[subject_id]["subject_name"],
+        )
+        planned_date = st.date_input("Session date", value=date.today())
+        topic = st.text_input("Topic")
+        planned_minutes = st.number_input(
+            "Planned minutes", min_value=0, value=60, step=15
+        )
+        session_submitted = st.form_submit_button("Plan session")
+
+    if session_submitted:
+        clean_topic = topic.strip()
+        selected_subject = subject_by_id[planned_subject_id]
+        errors = []
+
+        if not clean_topic:
+            errors.append("Enter a topic for the study session.")
+        if planned_minutes <= 0:
+            errors.append("Planned minutes must be greater than zero.")
+        if planned_date < date.today():
+            errors.append("The session date cannot be in the past.")
+        if planned_date > date.fromisoformat(selected_subject["exam_date"]):
+            errors.append("The session date cannot be after the subject's exam date.")
+
+        if errors:
+            for error in errors:
+                st.error(error)
+        else:
+            db.add_study_session(
+                planned_subject_id,
+                planned_date.isoformat(),
+                planned_minutes,
+                0,
+                clean_topic,
+                status="Planned",
+            )
+            st.success("Study session planned.")
+else:
+    st.info("Add a subject above before planning a study session.")
+
+sessions = db.list_study_sessions()
+if sessions:
+    subject_by_id = {subject["subject_id"]: subject for subject in subjects}
+    sessions.sort(key=lambda session: session["planned_date"])
+    st.dataframe(
+        [
+            {
+                "Subject": subject_by_id[session["subject_id"]]["subject_name"],
+                "Date": session["planned_date"],
+                "Topic": session["topic"],
+                "Planned minutes": session["planned_minutes"],
+                "Status": session["status"],
+            }
+            for session in sessions
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+else:
+    st.info("No study sessions planned yet.")
