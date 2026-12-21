@@ -1,0 +1,242 @@
+"""SQLite database helpers for the study planner."""
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+
+DATABASE_PATH = Path(__file__).resolve().with_name("study_planner.db")
+
+
+@contextmanager
+def _connection() -> Iterator[sqlite3.Connection]:
+    """Open a database connection and close it after the operation."""
+    connection = sqlite3.connect(DATABASE_PATH)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA foreign_keys = ON")
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
+def create_tables() -> None:
+    """Create the three planner tables if they do not already exist."""
+    with _connection() as connection:
+        connection.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS subjects (
+                subject_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subject_name TEXT NOT NULL,
+                exam_date TEXT NOT NULL,
+                priority TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS study_sessions (
+                session_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subject_id INTEGER NOT NULL,
+                planned_date TEXT NOT NULL,
+                planned_minutes INTEGER NOT NULL,
+                actual_minutes INTEGER NOT NULL,
+                topic TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'Planned'
+                    CHECK (status IN ('Planned', 'Completed', 'Missed')),
+                FOREIGN KEY (subject_id) REFERENCES subjects (subject_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS deadlines (
+                deadline_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                due_date TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+            );
+            """
+        )
+
+
+def _as_dicts(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+    """Convert database rows into ordinary dictionaries."""
+    return [dict(row) for row in rows]
+
+
+def add_subject(subject_name: str, exam_date: str, priority: str) -> int:
+    """Add a subject and return its new ID."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO subjects (subject_name, exam_date, priority)
+            VALUES (?, ?, ?)
+            """,
+            (subject_name, exam_date, priority),
+        )
+        return cursor.lastrowid
+
+
+def list_subjects() -> list[dict[str, Any]]:
+    """Return all subjects, ordered by their IDs."""
+    with _connection() as connection:
+        rows = connection.execute(
+            "SELECT subject_id, subject_name, exam_date, priority "
+            "FROM subjects ORDER BY subject_id"
+        ).fetchall()
+        return _as_dicts(rows)
+
+
+def update_subject(
+    subject_id: int, subject_name: str, exam_date: str, priority: str
+) -> bool:
+    """Replace a subject's details and say whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE subjects
+            SET subject_name = ?, exam_date = ?, priority = ?
+            WHERE subject_id = ?
+            """,
+            (subject_name, exam_date, priority, subject_id),
+        )
+        return cursor.rowcount > 0
+
+
+def delete_subject(subject_id: int) -> bool:
+    """Delete a subject and say whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            "DELETE FROM subjects WHERE subject_id = ?", (subject_id,)
+        )
+        return cursor.rowcount > 0
+
+
+def add_study_session(
+    subject_id: int,
+    planned_date: str,
+    planned_minutes: int,
+    actual_minutes: int,
+    topic: str,
+    status: str = "Planned",
+) -> int:
+    """Add a study session and return its new ID."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO study_sessions (
+                subject_id, planned_date, planned_minutes,
+                actual_minutes, topic, status
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                subject_id,
+                planned_date,
+                planned_minutes,
+                actual_minutes,
+                topic,
+                status,
+            ),
+        )
+        return cursor.lastrowid
+
+
+def list_study_sessions() -> list[dict[str, Any]]:
+    """Return all study sessions, ordered by their IDs."""
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT session_id, subject_id, planned_date, planned_minutes,
+                   actual_minutes, topic, status
+            FROM study_sessions
+            ORDER BY session_id
+            """
+        ).fetchall()
+        return _as_dicts(rows)
+
+
+def update_study_session(
+    session_id: int,
+    subject_id: int,
+    planned_date: str,
+    planned_minutes: int,
+    actual_minutes: int,
+    topic: str,
+    status: str,
+) -> bool:
+    """Replace a session's details and say whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE study_sessions
+            SET subject_id = ?, planned_date = ?, planned_minutes = ?,
+                actual_minutes = ?, topic = ?, status = ?
+            WHERE session_id = ?
+            """,
+            (
+                subject_id,
+                planned_date,
+                planned_minutes,
+                actual_minutes,
+                topic,
+                status,
+                session_id,
+            ),
+        )
+        return cursor.rowcount > 0
+
+
+def delete_study_session(session_id: int) -> bool:
+    """Delete a study session and say whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            "DELETE FROM study_sessions WHERE session_id = ?", (session_id,)
+        )
+        return cursor.rowcount > 0
+
+
+def add_deadline(title: str, due_date: str, done: bool = False) -> int:
+    """Add a deadline and return its new ID."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            "INSERT INTO deadlines (title, due_date, done) VALUES (?, ?, ?)",
+            (title, due_date, int(done)),
+        )
+        return cursor.lastrowid
+
+
+def list_deadlines() -> list[dict[str, Any]]:
+    """Return all deadlines, ordered by their IDs."""
+    with _connection() as connection:
+        rows = connection.execute(
+            "SELECT deadline_id, title, due_date, done "
+            "FROM deadlines ORDER BY deadline_id"
+        ).fetchall()
+        return _as_dicts(rows)
+
+
+def update_deadline(
+    deadline_id: int, title: str, due_date: str, done: bool
+) -> bool:
+    """Replace a deadline's details and say whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            """
+            UPDATE deadlines
+            SET title = ?, due_date = ?, done = ?
+            WHERE deadline_id = ?
+            """,
+            (title, due_date, int(done), deadline_id),
+        )
+        return cursor.rowcount > 0
+
+
+def delete_deadline(deadline_id: int) -> bool:
+    """Delete a deadline and say whether it was found."""
+    with _connection() as connection:
+        cursor = connection.execute(
+            "DELETE FROM deadlines WHERE deadline_id = ?", (deadline_id,)
+        )
+        return cursor.rowcount > 0
+
+
+if __name__ == "__main__":
+    create_tables()
