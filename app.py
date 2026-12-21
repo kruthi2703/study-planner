@@ -157,6 +157,57 @@ else:
     st.info("Add a subject above before planning a study session.")
 
 sessions = db.list_study_sessions()
+st.header("Record actual study time")
+recordable_sessions = [
+    session
+    for session in sessions
+    if date.fromisoformat(session["planned_date"]) <= date.today()
+]
+
+if recordable_sessions:
+    subjects_by_id = {subject["subject_id"]: subject for subject in subjects}
+    session_by_id = {
+        session["session_id"]: session for session in recordable_sessions
+    }
+    session_ids = list(session_by_id)
+    selected_session_id = st.selectbox(
+        "Choose a session",
+        session_ids,
+        format_func=lambda session_id: (
+            f"{subjects_by_id[session_by_id[session_id]['subject_id']]['subject_name']} "
+            f"- {session_by_id[session_id]['topic']} "
+            f"- {session_by_id[session_id]['planned_date']}"
+        ),
+    )
+    selected_session = session_by_id[selected_session_id]
+    actual_minutes = st.number_input(
+        "Actual minutes",
+        value=int(selected_session["actual_minutes"]),
+        step=1,
+        key=f"actual_minutes_{selected_session_id}",
+    )
+
+    if st.button("Save time"):
+        if actual_minutes <= 0:
+            st.error("Actual minutes must be greater than zero.")
+        elif actual_minutes > 1440:
+            st.error("Actual minutes cannot be more than 1440.")
+        elif db.update_study_session(
+            selected_session["session_id"],
+            selected_session["subject_id"],
+            selected_session["planned_date"],
+            selected_session["planned_minutes"],
+            actual_minutes,
+            selected_session["topic"],
+            selected_session["status"],
+        ):
+            st.success("Actual study time saved.")
+        else:
+            st.error("The study session could not be updated.")
+else:
+    st.info("No sessions dated today or earlier are available to record.")
+
+sessions = db.list_study_sessions()
 if sessions:
     subject_by_id = {subject["subject_id"]: subject for subject in subjects}
     sessions.sort(key=lambda session: session["planned_date"])
@@ -167,6 +218,7 @@ if sessions:
                 "Date": session["planned_date"],
                 "Topic": session["topic"],
                 "Planned minutes": session["planned_minutes"],
+                "Actual minutes": session["actual_minutes"],
                 "Status": session["status"],
             }
             for session in sessions
