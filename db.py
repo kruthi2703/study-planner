@@ -177,6 +177,30 @@ def _as_dicts(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+def get_ui_preference(name: str, default: str) -> str:
+    """Return a saved visual preference, or its default value."""
+    with _connection() as connection:
+        row = connection.execute(
+            "SELECT meta_value FROM planner_metadata WHERE meta_key = ?",
+            (f"ui_{name}",),
+        ).fetchone()
+        return row["meta_value"] if row is not None else default
+
+
+def save_ui_preference(name: str, value: str) -> None:
+    """Save a visual preference for the next app visit."""
+    with _connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO planner_metadata (meta_key, meta_value)
+            VALUES (?, ?)
+            ON CONFLICT (meta_key)
+            DO UPDATE SET meta_value = excluded.meta_value
+            """,
+            (f"ui_{name}", value),
+        )
+
+
 def add_subject(subject_name: str, exam_date: str, priority: str) -> int:
     """Add a subject and return its new ID."""
     with _connection() as connection:

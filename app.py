@@ -10,7 +10,14 @@ import style
 
 
 st.set_page_config(page_title="My Study Planner", layout="wide")
-style.apply_styles()
+db.create_tables()
+ACTIVE_THEME = db.get_ui_preference("theme", "Chic")
+ACTIVE_MODE = db.get_ui_preference("mode", "Light")
+if ACTIVE_THEME not in {"Chic", "Soft"}:
+    ACTIVE_THEME = "Chic"
+if ACTIVE_MODE not in {"Light", "Dark"}:
+    ACTIVE_MODE = "Light"
+style.apply_styles(ACTIVE_THEME, ACTIVE_MODE)
 
 
 DAY_DOODLES = (
@@ -24,12 +31,42 @@ DAY_DOODLES = (
 )
 
 TASK_CATEGORIES = ["Study", "College", "Assignment", "Health", "Personal"]
-TASK_CATEGORY_COLORS = {
-    "Study": "#7B0A1E",
-    "College": "#B36B00",
-    "Assignment": "#79528F",
-    "Health": "#37785D",
-    "Personal": "#526D91",
+TASK_CATEGORY_COLORS_BY_MODE = {
+    ("Chic", "Light"): {
+        "Study": "#7B0A1E",
+        "College": "#B36B00",
+        "Assignment": "#79528F",
+        "Health": "#37785D",
+        "Personal": "#526D91",
+    },
+    ("Chic", "Dark"): {
+        "Study": "#F08BA1",
+        "College": "#F6C177",
+        "Assignment": "#C4A0E2",
+        "Health": "#7FD1A5",
+        "Personal": "#A7C6F2",
+    },
+    ("Soft", "Light"): {
+        "Study": "#1F3A44",
+        "College": "#8C5D00",
+        "Assignment": "#724B94",
+        "Health": "#28724B",
+        "Personal": "#385F91",
+    },
+    ("Soft", "Dark"): {
+        "Study": "#F9D976",
+        "College": "#F5B968",
+        "Assignment": "#D3A5F1",
+        "Health": "#82D6A4",
+        "Personal": "#8CCBFA",
+    },
+}
+TASK_CATEGORY_COLORS = TASK_CATEGORY_COLORS_BY_MODE[(ACTIVE_THEME, ACTIVE_MODE)]
+CHART_COLORS = {
+    ("Chic", "Light"): ["#F4A6C1", "#B0004B"],
+    ("Chic", "Dark"): ["#F7B6C7", "#F06B8A"],
+    ("Soft", "Light"): ["#26708A", "#9A6211"],
+    ("Soft", "Dark"): ["#8FD7E8", "#F9D976"],
 }
 STUDY_LOG_CATEGORIES = ["LeetCode", "Striver", "Maths practice"]
 QUESTION_CATEGORIES = tuple(
@@ -1278,7 +1315,7 @@ def _render_progress(subjects: list[dict[str, Any]]) -> None:
         chart_data,
         x="Subject",
         y=["Planned minutes", "Actual minutes"],
-        color=["#F4A6C1", "#B0004B"],
+        color=CHART_COLORS[(ACTIVE_THEME, ACTIVE_MODE)],
         stack=False,
     )
 
@@ -1296,7 +1333,6 @@ def _render_progress(subjects: list[dict[str, Any]]) -> None:
     _render_question_countdown(subjects)
 
 
-db.create_tables()
 db.ensure_question_plan_defaults()
 db.ensure_default_habits()
 today = date.today()
@@ -1309,6 +1345,22 @@ db.ensure_default_tasks(
     today.isoformat(),
     {subject["exam_date"] for subject in subjects},
 )
+
+theme_column, mode_column = st.columns(2)
+next_theme = "Soft" if ACTIVE_THEME == "Chic" else "Chic"
+next_mode = "Dark" if ACTIVE_MODE == "Light" else "Light"
+if theme_column.button(
+    f"Switch theme: {next_theme}",
+    key="switch_visual_theme",
+):
+    db.save_ui_preference("theme", next_theme)
+    st.rerun()
+if mode_column.button(
+    f"Switch to {next_mode.lower()} mode",
+    key="switch_color_mode",
+):
+    db.save_ui_preference("mode", next_mode)
+    st.rerun()
 
 st.title("My Study Planner")
 _render_today_task_progress(today)

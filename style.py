@@ -1,31 +1,94 @@
+from textwrap import dedent
+
 import streamlit as st
 
 
-def apply_styles() -> None:
+def apply_styles(theme: str = "Chic", mode: str = "Light") -> None:
     """Apply the Study Planner's custom colors, typography, and layout."""
-    st.markdown(
+    palettes = {
+        ("Chic", "Light"): {
+            "background": "#E8C4C4",
+            "card": "#FBF5EC",
+            "text": "#141010",
+            "accent": "#7B0A1E",
+            "hover": "#650719",
+            "outline": "#141010",
+            "accent_text": "#FBF5EC",
+            "heading": "#7B0A1E",
+        },
+        ("Chic", "Dark"): {
+            "background": "#261B1E",
+            "card": "#35252A",
+            "text": "#FBF5EC",
+            "accent": "#E88C9D",
+            "hover": "#F0A5B2",
+            "outline": "#FBF5EC",
+            "accent_text": "#261B1E",
+            "heading": "#E88C9D",
+        },
+        ("Soft", "Light"): {
+            "background": "#CFE8F3",
+            "card": "#D4EDD9",
+            "text": "#1F3A44",
+            "accent": "#F9D976",
+            "hover": "#F2CB4D",
+            "outline": "#1F3A44",
+            "accent_text": "#1F3A44",
+            "heading": "#1F3A44",
+        },
+        ("Soft", "Dark"): {
+            "background": "#172D36",
+            "card": "#27413C",
+            "text": "#EAF5F5",
+            "accent": "#F9D976",
+            "hover": "#FFE89B",
+            "outline": "#CFE8F3",
+            "accent_text": "#1F3A44",
+            "heading": "#EAF5F5",
+        },
+    }
+    if theme not in {"Chic", "Soft"}:
+        theme = "Chic"
+    if mode not in {"Light", "Dark"}:
+        mode = "Light"
+
+    palette = palettes[(theme, mode)]
+    page_pattern = (
+        """repeating-linear-gradient(
+            115deg,
+            transparent 0 34px,
+            color-mix(in srgb, var(--ink) 3%, transparent) 34px 40px,
+            transparent 40px 78px,
+            color-mix(in srgb, var(--ink) 2%, transparent) 78px 82px,
+            transparent 82px 132px
+        )"""
+        if theme == "Chic"
+        else "none"
+    )
+    theme_variables = f"""
+        :root {{
+            --blush: {palette['background']};
+            --cream: {palette['card']};
+            --ink: {palette['text']};
+            --cherry: {palette['accent']};
+            --accent-hover: {palette['hover']};
+            --outline: {palette['outline']};
+            --accent-text: {palette['accent_text']};
+            --heading: {palette['heading']};
+            --page-pattern: {page_pattern};
+            color-scheme: {mode.lower()};
+        }}
+    """
+
+    html = (
         """
         <style>
         @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Permanent+Marker&family=Playfair+Display:ital,wght@1,500;1,600;1,700&display=swap');
 
-        :root {
-            --blush: #E8C4C4;
-            --cream: #FBF5EC;
-            --ink: #141010;
-            --cherry: #7B0A1E;
-        }
-
         .stApp,
         [data-testid="stAppViewContainer"] {
             background-color: var(--blush);
-            background-image: repeating-linear-gradient(
-                115deg,
-                transparent 0 34px,
-                rgba(20, 16, 16, 0.028) 34px 40px,
-                transparent 40px 78px,
-                rgba(20, 16, 16, 0.018) 78px 82px,
-                transparent 82px 132px
-            );
+            background-image: var(--page-pattern);
             background-size: 300px 240px;
             background-attachment: fixed;
             color: var(--ink);
@@ -56,6 +119,31 @@ def apply_styles() -> None:
 
         .disco-corner * {
             pointer-events: none !important;
+        }
+
+        .soft-header-art {
+            position: fixed;
+            z-index: 1;
+            top: 0;
+            right: 0;
+            width: min(440px, 42vw);
+            height: 180px;
+            overflow: hidden;
+            background:
+                radial-gradient(ellipse at 72% 24%, rgba(249, 217, 118, 0.48), transparent 40%),
+                radial-gradient(ellipse at 48% 30%, rgba(207, 232, 243, 0.92), transparent 52%),
+                radial-gradient(ellipse at 82% 72%, rgba(212, 237, 217, 0.82), transparent 50%);
+            pointer-events: none !important;
+        }
+
+        .soft-header-art * {
+            pointer-events: none !important;
+        }
+
+        .soft-header-art svg {
+            width: 100%;
+            height: 100%;
+            opacity: 0.9;
         }
 
         .hanging-ball {
@@ -99,7 +187,7 @@ def apply_styles() -> None:
         }
 
         h1 {
-            color: var(--cherry) !important;
+            color: var(--heading) !important;
             font-family: "Permanent Marker", cursive !important;
             font-size: clamp(2.5rem, 6vw, 4rem);
             line-height: 1.1;
@@ -126,9 +214,9 @@ def apply_styles() -> None:
         [data-testid="stMetric"] {
             position: relative;
             background: var(--cream) !important;
-            border: 1px solid var(--ink) !important;
+            border: 1px solid var(--outline) !important;
             border-radius: 14px !important;
-            box-shadow: 4px 4px 0 var(--ink) !important;
+            box-shadow: 4px 4px 0 var(--outline) !important;
         }
 
         [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"],
@@ -150,9 +238,9 @@ def apply_styles() -> None:
             margin: 0 0 1.5rem;
             padding: 1rem 1.4rem;
             background: var(--cream);
-            border: 1px solid var(--ink);
+            border: 1px solid var(--outline);
             border-radius: 16px;
-            box-shadow: 4px 4px 0 var(--ink);
+            box-shadow: 4px 4px 0 var(--outline);
         }
 
         .today-task-ring {
@@ -174,7 +262,7 @@ def apply_styles() -> None:
         }
 
         .today-task-ring-track {
-            stroke: rgba(123, 10, 30, 0.16);
+            stroke: color-mix(in srgb, var(--cherry) 20%, transparent);
         }
 
         .today-task-ring-value {
@@ -194,7 +282,7 @@ def apply_styles() -> None:
         }
 
         .today-task-ring-center strong {
-            color: var(--cherry);
+            color: var(--heading);
             font-family: "Playfair Display", serif;
             font-size: 2.2rem;
             line-height: 1;
@@ -223,9 +311,9 @@ def apply_styles() -> None:
             display: inline-block;
             margin-left: 0.4rem;
             padding: 0.1rem 0.45rem;
-            color: var(--cream);
+            color: var(--accent-text);
             background: var(--cherry);
-            border: 1px solid var(--ink);
+            border: 1px solid var(--outline);
             border-radius: 999px;
             font-size: 0.7rem;
             font-weight: 700;
@@ -244,7 +332,7 @@ def apply_styles() -> None:
             height: 2.7rem;
             flex: 0 0 2.7rem;
             fill: none;
-            stroke: var(--cherry);
+            stroke: var(--heading);
             stroke-linecap: round;
             stroke-linejoin: round;
             stroke-width: 1.7;
@@ -259,9 +347,9 @@ def apply_styles() -> None:
             display: inline-block;
             margin-left: 0.45rem;
             padding: 0.18rem 0.55rem;
-            color: var(--cream);
+            color: var(--accent-text);
             background: var(--cherry);
-            border: 1px solid var(--ink);
+            border: 1px solid var(--outline);
             border-radius: 999px;
             font-family: "DM Sans", sans-serif;
             font-size: 0.68rem;
@@ -282,9 +370,9 @@ def apply_styles() -> None:
             background-image: repeating-linear-gradient(
                 112deg,
                 transparent 0 6px,
-                rgba(20, 16, 16, 0.72) 6px 8px,
+                color-mix(in srgb, var(--ink) 72%, transparent) 6px 8px,
                 transparent 8px 13px,
-                rgba(20, 16, 16, 0.42) 13px 15px,
+                color-mix(in srgb, var(--ink) 42%, transparent) 13px 15px,
                 transparent 15px 20px
             );
             content: "";
@@ -303,7 +391,7 @@ def apply_styles() -> None:
             background-image: radial-gradient(
                 ellipse at center,
                 transparent 30%,
-                rgba(20, 16, 16, 0.66) 40% 49%,
+                color-mix(in srgb, var(--ink) 66%, transparent) 40% 49%,
                 transparent 58%
             );
             background-size: 16px 7px;
@@ -315,10 +403,21 @@ def apply_styles() -> None:
         [data-testid="stDataFrame"],
         [data-testid="stVegaLiteChart"] {
             overflow: hidden;
-            border: 1px solid var(--ink);
+            border: 1px solid var(--outline);
             border-radius: 12px;
             background: var(--cream);
-            box-shadow: 3px 3px 0 var(--ink);
+            box-shadow: 3px 3px 0 var(--outline);
+        }
+
+        [data-testid="stDataFrame"] *,
+        [data-testid="stVegaLiteChart"] text {
+            color: var(--ink) !important;
+            fill: var(--ink) !important;
+        }
+
+        [data-testid="stVegaLiteChart"] svg,
+        [data-testid="stVegaLiteChart"] canvas {
+            background: var(--cream) !important;
         }
 
         [data-testid="stMetric"] {
@@ -328,8 +427,8 @@ def apply_styles() -> None:
         [data-testid="stAlert"] {
             color: var(--ink);
             background: var(--cream) !important;
-            border: 1px solid var(--ink);
-            border-left: 4px solid var(--cherry);
+            border: 1px solid var(--outline);
+            border-left: 4px solid var(--heading);
             border-radius: 10px;
         }
 
@@ -348,36 +447,77 @@ def apply_styles() -> None:
         textarea {
             color: var(--ink);
             background: var(--cream);
-            border: 1px solid var(--ink);
+            border: 1px solid var(--outline);
             border-radius: 8px;
+        }
+
+        [data-baseweb="popover"],
+        [data-baseweb="menu"],
+        [role="listbox"],
+        [role="option"] {
+            color: var(--ink) !important;
+            background: var(--cream) !important;
+        }
+
+        [data-baseweb="tab-list"] {
+            border-bottom: 1px solid var(--outline);
+        }
+
+        [data-baseweb="tab"] {
+            color: var(--ink) !important;
+        }
+
+        [data-baseweb="tab"][aria-selected="true"] {
+            color: var(--heading) !important;
+            border-bottom-color: var(--heading) !important;
         }
 
         .stButton > button,
         .stFormSubmitButton > button {
             min-height: 2.7rem;
-            color: var(--cream) !important;
+            color: var(--accent-text) !important;
             background: var(--cherry) !important;
-            border: 1px solid var(--ink) !important;
+            border: 1px solid var(--outline) !important;
             border-radius: 999px;
-            box-shadow: 3px 3px 0 var(--ink);
+            box-shadow: 3px 3px 0 var(--outline);
             font-family: "DM Sans", sans-serif;
             font-weight: 700;
             transition: transform 120ms ease, box-shadow 120ms ease;
         }
 
+        .stButton > button *,
+        .stFormSubmitButton > button * {
+            color: var(--accent-text) !important;
+        }
+
         .stButton > button:hover,
         .stFormSubmitButton > button:hover {
-            color: var(--cream) !important;
-            background: #650719 !important;
-            border-color: var(--ink) !important;
-            box-shadow: 1px 1px 0 var(--ink);
+            color: var(--accent-text) !important;
+            background: var(--accent-hover) !important;
+            border-color: var(--outline) !important;
+            box-shadow: 1px 1px 0 var(--outline);
             transform: translate(2px, 2px);
         }
 
         .stButton > button:focus-visible,
         .stFormSubmitButton > button:focus-visible {
-            outline: 3px solid var(--ink);
+            outline: 3px solid var(--outline);
             outline-offset: 3px;
+        }
+
+        .stApp:has(.soft-header-art)
+        [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]::before,
+        .stApp:has(.soft-header-art)
+        [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"]::after,
+        .stApp:has(.soft-header-art) [data-testid="stForm"]::before,
+        .stApp:has(.soft-header-art) [data-testid="stForm"]::after,
+        .stApp:has(.soft-header-art) [data-testid="stMetric"]::before,
+        .stApp:has(.soft-header-art) [data-testid="stMetric"]::after {
+            display: none !important;
+        }
+
+        .stApp:has(.soft-header-art) .disco-corner {
+            display: none !important;
         }
 
         @media (max-width: 640px) {
@@ -390,6 +530,12 @@ def apply_styles() -> None:
                 right: 0.7rem;
                 width: 88px;
                 height: 68px;
+            }
+
+            .soft-header-art {
+                width: 210px;
+                height: 110px;
+                opacity: 0.78;
             }
 
             .today-task-progress {
@@ -446,6 +592,9 @@ def apply_styles() -> None:
             }
         }
         </style>
+        """.replace("</style>", f"{theme_variables}</style>")
+        + (
+            dedent("""
         <div class="disco-corner" aria-hidden="true">
             <svg viewBox="0 0 180 130" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
                 <defs>
@@ -482,6 +631,23 @@ def apply_styles() -> None:
                 <circle cx="156" cy="70" r="1.4" fill="#7B0A1E"/>
             </svg>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """)
+            if theme == "Chic"
+            else dedent("""
+        <div class="soft-header-art" aria-hidden="true">
+            <svg viewBox="0 0 440 180" xmlns="http://www.w3.org/2000/svg">
+                <path d="M188 141c35-30 71-45 119-39 42 5 75 28 110 43v35H188Z"
+                      fill="#D4EDD9" opacity=".8"/>
+                <path d="M202 151c50-24 93-20 142-6 28 8 49 18 73 35H202Z"
+                      fill="#CFE8F3" opacity=".9"/>
+                <circle cx="319" cy="74" r="44" fill="#F9D976" opacity=".86"/>
+                <path d="M319 21v-9m0 124v-9m53-53h10m-126 0h10m90-38 7-7m-88 88 7-7m74 0 7 7m-88-88 7 7"
+                      fill="none" stroke="#F9D976" stroke-width="3" stroke-linecap="round"/>
+                <path d="M367 162c8-32 9-63 2-93m0 12c-14-20-29-24-42-21 7 15 20 24 40 27m-33-2c-12-17-25-20-37-17 7 14 18 21 35 23m38-18c11-20 25-26 39-23-6 16-18 25-37 30m-1 16c14-17 28-19 39-14-8 14-20 20-37 20"
+                      fill="none" stroke="#1F3A44" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+        </div>
+        """)
+        )
     )
+    st.markdown(dedent(html).strip(), unsafe_allow_html=True)
