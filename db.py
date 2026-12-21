@@ -72,6 +72,15 @@ def create_tables() -> None:
                 category TEXT NOT NULL,
                 done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
             );
+
+            CREATE TABLE IF NOT EXISTS study_log (
+                log_date TEXT NOT NULL,
+                category TEXT NOT NULL,
+                questions_done INTEGER NOT NULL DEFAULT 0
+                    CHECK (questions_done >= 0),
+                notes TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (log_date, category)
+            );
             """
         )
 
@@ -371,6 +380,43 @@ def delete_task(task_id: int) -> bool:
             "DELETE FROM tasks WHERE task_id = ?", (task_id,)
         )
         return cursor.rowcount > 0
+
+
+def save_study_log(
+    log_date: str, category: str, questions_done: int, notes: str
+) -> None:
+    """Save or replace one category's study log for a date."""
+    with _connection() as connection:
+        connection.execute(
+            """
+            INSERT INTO study_log (
+                log_date, category, questions_done, notes
+            )
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (log_date, category)
+            DO UPDATE SET
+                questions_done = excluded.questions_done,
+                notes = excluded.notes
+            """,
+            (log_date, category, questions_done, notes),
+        )
+
+
+def list_study_logs(
+    start_date: str, end_date: str
+) -> list[dict[str, Any]]:
+    """Return study logs between two dates, inclusive."""
+    with _connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT log_date, category, questions_done, notes
+            FROM study_log
+            WHERE log_date BETWEEN ? AND ?
+            ORDER BY log_date, category
+            """,
+            (start_date, end_date),
+        ).fetchall()
+        return _as_dicts(rows)
 
 
 if __name__ == "__main__":

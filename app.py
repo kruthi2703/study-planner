@@ -30,6 +30,7 @@ TASK_CATEGORY_COLORS = {
     "Health": "#37785D",
     "Personal": "#526D91",
 }
+STUDY_LOG_CATEGORIES = ["LeetCode", "Striver", "Maths practice"]
 
 
 def _update_session(
@@ -199,6 +200,58 @@ def _render_day_items(day_key: str) -> None:
         st.caption("No deadlines due this day.")
 
 
+def _render_study_log(day_key: str, today: date) -> None:
+    """Render one date's per-category practice log."""
+    is_future = date.fromisoformat(day_key) > today
+    saved_logs = {
+        row["category"]: row
+        for row in db.list_study_logs(day_key, day_key)
+    }
+
+    with st.expander("Study log", key=f"study_log_expander_{day_key}"):
+        if is_future:
+            st.caption("Study logging is disabled for future dates.")
+
+        with st.form(key=f"study_log_form_{day_key}"):
+            questions_by_category: dict[str, int] = {}
+            notes_by_category: dict[str, str] = {}
+            for index, category in enumerate(STUDY_LOG_CATEGORIES):
+                saved_log = saved_logs.get(category, {})
+                st.markdown(f"**{category}**")
+                questions_by_category[category] = st.number_input(
+                    "Questions done",
+                    min_value=0,
+                    value=int(saved_log.get("questions_done", 0)),
+                    step=1,
+                    key=f"study_log_questions_{day_key}_{index}",
+                    disabled=is_future,
+                )
+                notes_by_category[category] = st.text_input(
+                    "Note",
+                    value=saved_log.get("notes", ""),
+                    max_chars=120,
+                    key=f"study_log_note_{day_key}_{index}",
+                    disabled=is_future,
+                )
+
+            submitted = st.form_submit_button(
+                "Save log",
+                key=f"study_log_submit_{day_key}",
+                disabled=is_future,
+            )
+
+        if submitted:
+            for category in STUDY_LOG_CATEGORIES:
+                db.save_study_log(
+                    day_key,
+                    category,
+                    questions_by_category[category],
+                    notes_by_category[category].strip(),
+                )
+            st.session_state["study_log_notice"] = "Study log saved."
+            st.rerun()
+
+
 def _render_exam_countdown(subjects: list[dict[str, Any]], today: date) -> None:
     """Show each subject's exam date and days remaining."""
     st.header("Days remaining to each exam")
@@ -276,6 +329,18 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
     week_end = week_days[-1]
     st.caption(f"{week_start.isoformat()} to {week_end.isoformat()}")
 
+    weekly_totals = {category: 0 for category in STUDY_LOG_CATEGORIES}
+    for row in db.list_study_logs(
+        week_start.isoformat(), week_end.isoformat()
+    ):
+        if row["category"] in weekly_totals:
+            weekly_totals[row["category"]] += row["questions_done"]
+
+    st.subheader("Weekly study totals")
+    total_columns = st.columns(len(STUDY_LOG_CATEGORIES))
+    for column, category in zip(total_columns, STUDY_LOG_CATEGORIES):
+        column.metric(category, f"{weekly_totals[category]} questions")
+
     if week_start <= today <= week_end:
         display_days = [today] + [day for day in week_days if day != today]
     else:
@@ -338,6 +403,7 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
                 st.caption("No study sessions planned for this day.")
 
             _render_day_items(day_key)
+            _render_study_log(day_key, today)
 
 
 def _render_subjects_and_sessions() -> None:
@@ -729,7 +795,12 @@ def _render_progress(subjects: list[dict[str, Any]]) -> None:
 db.create_tables()
 
 st.title("My Study Planner")
-for notice_key in ("session_status_notice", "subject_notice", "study_session_notice"):
+for notice_key in (
+    "session_status_notice",
+    "subject_notice",
+    "study_session_notice",
+    "study_log_notice",
+):
     notice = st.session_state.pop(notice_key, None)
     if notice:
         st.success(notice)
