@@ -4,6 +4,11 @@ from typing import Any
 import streamlit as st
 
 import db
+import style
+
+
+st.set_page_config(page_title="My Study Planner", layout="wide")
+style.apply_styles()
 
 
 def _update_session(
