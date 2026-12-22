@@ -584,12 +584,6 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
             today.weekday() if week_start <= today <= week_end else 0
         )
 
-    focus_by_date = {
-        row["focus_date"]: row["focus_text"]
-        for row in db.list_daily_focus(
-            week_start.isoformat(), week_end.isoformat()
-        )
-    }
     subject_names = {
         subject["subject_id"]: subject["subject_name"] for subject in subjects
     }
@@ -634,21 +628,6 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
                 </div>
                 """,
                 unsafe_allow_html=True,
-            )
-
-            def _save_focus(key_day: str = day_key) -> None:
-                db.save_daily_focus(
-                    key_day,
-                    st.session_state.get(f"daily_focus_{key_day}", "").strip(),
-                )
-                st.toast("Focus saved", icon="✅")
-
-            st.text_input(
-                "Focus for the day",
-                value=focus_by_date.get(day_key, ""),
-                placeholder="What is the one thing to finish today? (saves automatically)",
-                key=f"daily_focus_{day_key}",
-                on_change=_save_focus,
             )
 
             _render_day_items(day_key)
