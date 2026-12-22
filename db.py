@@ -143,8 +143,7 @@ def create_tables() -> None:
             CREATE TABLE IF NOT EXISTS weekly_items (
                 item_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 week_start TEXT NOT NULL,
-                list_type TEXT NOT NULL
-                    CHECK (list_type IN ('errands', 'leetcode')),
+                list_type TEXT NOT NULL,
                 title TEXT NOT NULL,
                 done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
             );
@@ -163,6 +162,33 @@ def create_tables() -> None:
                 "ALTER TABLE tasks ADD COLUMN carried_over "
                 "INTEGER NOT NULL DEFAULT 0 CHECK (carried_over IN (0, 1))"
             )
+        weekly_sql = connection.execute(
+            "SELECT sql FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'weekly_items'"
+        ).fetchone()
+        if weekly_sql is not None and "'errands', 'leetcode'" in weekly_sql["sql"]:
+            connection.execute(
+                "ALTER TABLE weekly_items RENAME TO weekly_items_old"
+            )
+            connection.execute(
+                """
+                CREATE TABLE weekly_items (
+                    item_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    week_start TEXT NOT NULL,
+                    list_type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
+                )
+                """
+            )
+            connection.execute(
+                """
+                INSERT INTO weekly_items (item_id, week_start, list_type, title, done)
+                SELECT item_id, week_start, list_type, title, done
+                FROM weekly_items_old
+                """
+            )
+            connection.execute("DROP TABLE weekly_items_old")
         connection.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS unique_default_task_per_day
@@ -552,6 +578,51 @@ def list_habits() -> list[dict[str, Any]]:
             "SELECT habit_id, habit_name FROM habits ORDER BY habit_id"
         ).fetchall()
         return _as_dicts(rows)
+
+
+def add_habit(habit_name: str) -> bool:
+    """Add a habit; return False if the name already exists."""
+    try:
+        with _connection() as connection:
+            connection.execute(
+                "INSERT INTO habits (habit_name) VALUES (?)", (habit_name,)
+            )
+        return True
+    except sqlite3.IntegrityError:
+        return False
+
+
+def rename_habit(habit_id: int, habit_name: str) -> bool:
+    """Rename a habit; return False if the name is taken or not found."""
+    try:
+        with _connection() as connection:
+            cursor = connection.execute(
+                "UPDATE habits SET habit_name = ? WHERE habit_id = ?",
+                (habit_name, habit_id),
+            )
+            return cursor.rowcount > 0
+    except sqlite3.IntegrityError:
+        return False
+
+
+def delete_habit(habit_id: int) -> bool:
+    """Delete a habit and all of its daily checks."""
+    with _connection() as connection:
+        connection.execute(
+            "DELETE FROM habit_checks WHERE habit_id = ?", (habit_id,)
+        )
+        cursor = connection.execute(
+            "DELETE FROM habits WHERE habit_id = ?", (habit_id,)
+        )
+        return cursor.rowcount > 0
+
+
+def delete_weekly_items_by_type(list_type: str) -> None:
+    """Delete every item of one weekly list, in all weeks."""
+    with _connection() as connection:
+        connection.execute(
+            "DELETE FROM weekly_items WHERE list_type = ?", (list_type,)
+        )
 
 
 def list_habit_checks(

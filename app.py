@@ -1,3 +1,5 @@
+import json
+import uuid
 from datetime import date, time, timedelta
 from html import escape
 from math import pi
@@ -295,78 +297,230 @@ def _render_day_items(day_key: str) -> None:
         st.caption("No deadlines yet.")
 
 
-def _render_date_range_task_form(today: date) -> None:
-    """Add one task for every date in an inclusive date range."""
-    with st.expander(
-        "Add task for date range", key="date_range_task_expander"
-    ):
-        with st.form(key="date_range_task_form", clear_on_submit=True):
-            title = st.text_input("Task title", key="date_range_task_title")
-            category = st.selectbox(
-                "Task category",
-                TASK_CATEGORIES,
-                key="date_range_task_category",
-            )
-            start_day = st.date_input(
-                "Start date",
-                value=today,
-                key="date_range_task_start",
-            )
-            end_day = st.date_input(
-                "End date",
-                value=today,
-                key="date_range_task_end",
-            )
-            submitted = st.form_submit_button(
-                "Add tasks", key="date_range_task_submit"
-            )
+SESSION_STATUSES = ["Planned", "Completed", "Missed"]
 
-        if not submitted:
-            return
 
-        clean_title = title.strip()
-        if not clean_title:
-            st.error("Enter a task title.")
-            return
-        if end_day < start_day:
-            st.error("The end date must be on or after the start date.")
-            return
+def _render_session_editor(
+    session: dict[str, Any], exam_date: str, scope: str
+) -> None:
+    """Edit form for one study session (date, topic, minutes, status)."""
+    session_id = session["session_id"]
+    tag = f"{scope}_{session_id}"
+    with st.form(f"session_edit_form_{tag}", border=False):
+        top_columns = st.columns([2.5, 4, 1.6, 1.6])
+        new_date = top_columns[0].date_input(
+            "Date",
+            value=date.fromisoformat(session["planned_date"]),
+            key=f"session_edit_date_{tag}",
+        )
+        new_topic = top_columns[1].text_input(
+            "Topic", value=session["topic"], key=f"session_edit_topic_{tag}"
+        )
+        new_planned = top_columns[2].number_input(
+            "Planned min",
+            min_value=0,
+            value=int(session["planned_minutes"]),
+            step=15,
+            key=f"session_edit_planned_{tag}",
+        )
+        new_actual = top_columns[3].number_input(
+            "Actual min",
+            min_value=0,
+            max_value=1440,
+            value=int(session["actual_minutes"] or 0),
+            step=5,
+            key=f"session_edit_actual_{tag}",
+        )
+        new_status = st.selectbox(
+            "Status",
+            SESSION_STATUSES,
+            index=SESSION_STATUSES.index(session["status"]),
+            key=f"session_edit_status_{tag}",
+        )
+        save_column, cancel_column, _ = st.columns([1, 1, 6])
+        saved = save_column.form_submit_button(
+            "Save", key=f"session_edit_save_{tag}"
+        )
+        cancelled = cancel_column.form_submit_button(
+            "Cancel", key=f"session_edit_cancel_{tag}"
+        )
 
-        added_count = 0
-        for offset in range((end_day - start_day).days + 1):
-            task_day = (start_day + timedelta(days=offset)).isoformat()
-            existing_tasks = db.list_tasks(task_day)
-            duplicate = any(
-                task["title"].casefold() == clean_title.casefold()
-                and task["category"].casefold() == category.casefold()
-                for task in existing_tasks
-            )
-            if not duplicate:
-                db.add_task(
-                    task_day,
-                    clean_title,
-                    category,
-                    task_source="date_range",
-                )
-                added_count += 1
-
-        db.rollover_unfinished_tasks(today.isoformat())
-        if added_count:
-            st.session_state["task_notice"] = (
-                f"Added '{clean_title}' to {added_count} day(s), "
-                f"{start_day.strftime('%d %b')} to {end_day.strftime('%d %b')}. "
-                "Pick those days in the list on the left to see it."
-            )
-            st.rerun()
+    if cancelled:
+        st.session_state.pop("editing_session", None)
+        st.rerun()
+    if saved:
+        if not new_topic.strip():
+            st.error("Enter a topic.")
+        elif new_planned <= 0:
+            st.error("Planned minutes must be greater than zero.")
+        elif new_date > date.fromisoformat(exam_date):
+            st.error("The session date cannot be after the exam date.")
         else:
-            st.info("Matching tasks already exist for those dates.")
+            if new_status == "Missed":
+                new_actual = 0
+            elif new_status == "Completed" and new_actual <= 0:
+                new_actual = new_planned
+            if db.update_study_session(
+                session_id,
+                session["subject_id"],
+                new_date.isoformat(),
+                new_planned,
+                new_actual,
+                new_topic.strip(),
+                new_status,
+            ):
+                st.session_state.pop("editing_session", None)
+                st.toast("Study session updated.", icon="✅")
+                st.rerun()
+            else:
+                st.error("The session could not be updated.")
+
+
+def _render_day_sessions(
+    day_key: str,
+    today: date,
+    subjects: list[dict[str, Any]],
+    day_sessions: list[dict[str, Any]],
+) -> None:
+    """Study sessions for one day: quick add, edit, delete."""
+    st.subheader("Study sessions")
+    subject_by_id = {subject["subject_id"]: subject for subject in subjects}
+
+    if subjects:
+        with st.form(
+            f"day_session_form_{day_key}", clear_on_submit=True, border=False
+        ):
+            add_columns = st.columns([3, 4, 1.6, 1.2])
+            subject_id = add_columns[0].selectbox(
+                "Subject",
+                list(subject_by_id),
+                format_func=lambda sid: subject_by_id[sid]["subject_name"],
+                label_visibility="collapsed",
+                key=f"day_session_subject_{day_key}",
+            )
+            topic = add_columns[1].text_input(
+                "Topic",
+                placeholder="+ New study session (topic)",
+                label_visibility="collapsed",
+                key=f"day_session_topic_{day_key}",
+            )
+            minutes = add_columns[2].number_input(
+                "Minutes",
+                min_value=0,
+                value=60,
+                step=15,
+                label_visibility="collapsed",
+                key=f"day_session_minutes_{day_key}",
+            )
+            submitted = add_columns[3].form_submit_button(
+                "Add", key=f"day_session_submit_{day_key}"
+            )
+        if submitted:
+            exam_date = subject_by_id[subject_id]["exam_date"]
+            if not topic.strip():
+                st.warning("Type a topic first.")
+            elif minutes <= 0:
+                st.warning("Minutes must be greater than zero.")
+            elif day_key < today.isoformat():
+                st.warning("You can't plan a session on a past day.")
+            elif day_key > exam_date:
+                st.warning("That day is after this subject's exam date.")
+            else:
+                db.add_study_session(
+                    subject_id, day_key, minutes, 0, topic.strip(), status="Planned"
+                )
+                st.rerun()
+    else:
+        st.caption("Add a subject in the Subjects tab to plan sessions.")
+
+    for session in day_sessions:
+        subject = subject_by_id.get(session["subject_id"])
+        subject_name = subject["subject_name"] if subject else "Subject"
+        row = st.columns([7, 0.8, 0.8])
+        row[0].markdown(
+            f"**{escape(subject_name)}** · {escape(session['topic'])} "
+            f"<small>({session['planned_minutes']} min planned, "
+            f"{session['actual_minutes'] or 0} done, {session['status']})</small>",
+            unsafe_allow_html=True,
+        )
+        if row[1].button("✎", key=f"session_edit_{session['session_id']}", help="Edit"):
+            st.session_state["editing_session"] = session["session_id"]
+            st.rerun()
+        if _delete_button(row[2], f"session_delete_week_{session['session_id']}"):
+            if db.delete_study_session(session["session_id"]):
+                st.rerun()
+            else:
+                st.error("The session could not be deleted.")
+        if st.session_state.get("editing_session") == session["session_id"] and subject:
+            _render_session_editor(session, subject["exam_date"], "day")
+    if not day_sessions:
+        st.caption("No study sessions yet.")
+
+
+DEFAULT_WEEK_LISTS = [
+    {"id": "errands", "title": "Life & errands"},
+    {"id": "leetcode", "title": "LeetCode problems"},
+]
+
+
+def _load_week_lists() -> list[dict[str, str]]:
+    """Return the customizable weekly lists (name + id)."""
+    try:
+        saved = json.loads(db.get_ui_preference("week_lists", ""))
+        lists = [
+            {"id": str(item["id"]), "title": str(item["title"])}
+            for item in saved
+        ]
+        return lists
+    except (ValueError, TypeError, KeyError):
+        return [dict(item) for item in DEFAULT_WEEK_LISTS]
+
+
+def _save_week_lists(lists: list[dict[str, str]]) -> None:
+    db.save_ui_preference("week_lists", json.dumps(lists))
 
 
 def _render_weekly_item_list(
-    week_start: str, list_type: str, heading: str
+    week_start: str,
+    list_type: str,
+    heading: str,
+    editing: bool = False,
 ) -> None:
     """Render one checklist for the selected week."""
-    st.subheader(heading)
+    if editing:
+        title_columns = st.columns([6, 0.8], vertical_alignment="center")
+        new_title = title_columns[0].text_input(
+            "List name",
+            value=heading,
+            key=f"week_list_title_{list_type}_{heading}",
+            label_visibility="collapsed",
+        )
+        if new_title.strip() and new_title.strip() != heading:
+            lists = _load_week_lists()
+            for item in lists:
+                if item["id"] == list_type:
+                    item["title"] = new_title.strip()
+            _save_week_lists(lists)
+            st.toast("List renamed.", icon="✅")
+            st.rerun()
+        if _delete_button(title_columns[1], f"week_list_delete_{list_type}"):
+            st.session_state["pending_delete_list"] = list_type
+        if st.session_state.get("pending_delete_list") == list_type:
+            st.warning(f"Delete '{heading}' and all its items?")
+            yes_column, no_column = st.columns(2)
+            if yes_column.button("Yes, delete", key=f"week_list_confirm_{list_type}"):
+                _save_week_lists(
+                    [item for item in _load_week_lists() if item["id"] != list_type]
+                )
+                db.delete_weekly_items_by_type(list_type)
+                st.session_state.pop("pending_delete_list", None)
+                st.toast("List deleted.", icon="🗑️")
+                st.rerun()
+            if no_column.button("Cancel", key=f"week_list_cancel_{list_type}"):
+                st.session_state.pop("pending_delete_list", None)
+                st.rerun()
+    else:
+        st.subheader(heading)
     with st.form(
         key=f"weekly_item_form_{week_start}_{list_type}",
         clear_on_submit=True,
@@ -415,11 +569,55 @@ def _render_weekly_item_list(
 
 
 def _render_day_habits(day_key: str) -> None:
-    """Habit checkboxes for the selected day only."""
+    """Habit checkboxes for the selected day, with add / rename / delete."""
     habits = db.list_habits()
-    if not habits:
+    head_columns = st.columns([6, 2], vertical_alignment="center")
+    head_columns[0].subheader("Habits")
+    editing = head_columns[1].toggle("Edit", key="habit_edit_mode")
+
+    if editing:
+        for habit in habits:
+            row = st.columns([7, 0.8])
+            new_name = row[0].text_input(
+                "Habit name",
+                value=habit["habit_name"],
+                key=f"habit_name_{habit['habit_id']}",
+                label_visibility="collapsed",
+            )
+            clean_name = new_name.strip()
+            if clean_name and clean_name != habit["habit_name"]:
+                if db.rename_habit(habit["habit_id"], clean_name):
+                    st.toast("Habit renamed.", icon="✅")
+                    st.rerun()
+                else:
+                    st.error(f"A habit named '{clean_name}' already exists.")
+            if _delete_button(row[1], f"habit_delete_{habit['habit_id']}"):
+                db.delete_habit(habit["habit_id"])
+                st.toast("Habit deleted.", icon="🗑️")
+                st.rerun()
+        with st.form("habit_add_form", clear_on_submit=True, border=False):
+            add_columns = st.columns([7, 1.2])
+            new_habit = add_columns[0].text_input(
+                "New habit",
+                placeholder="+ New habit (press Enter to add)",
+                label_visibility="collapsed",
+                key="habit_new_name",
+            )
+            habit_submitted = add_columns[1].form_submit_button(
+                "Add", key="habit_add_submit"
+            )
+        if habit_submitted:
+            if not new_habit.strip():
+                st.warning("Type a habit first.")
+            elif db.add_habit(new_habit.strip()):
+                st.rerun()
+            else:
+                st.warning("That habit already exists.")
         return
-    st.subheader("Habits")
+
+    if not habits:
+        st.caption("No habits yet. Turn on Edit to add one.")
+        return
     checks = {
         (row["habit_id"], row["habit_date"]): bool(row["done"])
         for row in db.list_habit_checks(day_key, day_key)
@@ -436,15 +634,45 @@ def _render_day_habits(day_key: str) -> None:
 
 
 def _render_weekly_dashboard(week_start: date, week_days: list[date]) -> None:
-    """Weekly lists and reflection below the selected day."""
+    """Customizable weekly lists and reflection below the selected day."""
     week_key = week_start.isoformat()
 
-    st.header("This week")
-    errands_column, problems_column = st.columns(2)
-    with errands_column:
-        _render_weekly_item_list(week_key, "errands", "Life & errands")
-    with problems_column:
-        _render_weekly_item_list(week_key, "leetcode", "LeetCode problems")
+    head_columns = st.columns([6, 2], vertical_alignment="center")
+    head_columns[0].header("This week")
+    editing = head_columns[1].toggle("Customize", key="week_lists_edit_mode")
+
+    lists = _load_week_lists()
+    if not lists:
+        st.caption("No lists yet. Turn on Customize to add one.")
+    for start in range(0, len(lists), 2):
+        columns = st.columns(2)
+        for column, week_list in zip(columns, lists[start:start + 2]):
+            with column:
+                _render_weekly_item_list(
+                    week_key, week_list["id"], week_list["title"], editing
+                )
+
+    if editing:
+        with st.form("week_list_add_form", clear_on_submit=True, border=False):
+            add_columns = st.columns([7, 1.4])
+            list_name = add_columns[0].text_input(
+                "New list",
+                placeholder="+ New list name (e.g. Reading, Gym, Projects)",
+                label_visibility="collapsed",
+                key="week_list_new_name",
+            )
+            list_submitted = add_columns[1].form_submit_button(
+                "Add list", key="week_list_add_submit"
+            )
+        if list_submitted:
+            if list_name.strip():
+                _save_week_lists(
+                    lists
+                    + [{"id": f"list-{uuid.uuid4().hex[:8]}", "title": list_name.strip()}]
+                )
+                st.rerun()
+            else:
+                st.warning("Type a list name first.")
 
     notes = db.get_weekly_planner(week_key)
     edit_key = f"reflection_editing_{week_key}"
@@ -584,9 +812,6 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
             today.weekday() if week_start <= today <= week_end else 0
         )
 
-    subject_names = {
-        subject["subject_id"]: subject["subject_name"] for subject in subjects
-    }
     sessions_by_date: dict[str, list[dict[str, Any]]] = {}
     for session in db.list_study_sessions():
         if week_start.isoformat() <= session["planned_date"] <= week_end.isoformat():
@@ -632,29 +857,14 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
 
             _render_day_items(day_key)
 
-            day_sessions = sessions_by_date.get(day_key, [])
-            if day_sessions:
-                st.subheader("Study sessions")
-                for session in day_sessions:
-                    row = st.columns([7, 0.8])
-                    row[0].write(
-                        f"{subject_names[session['subject_id']]} - {session['topic']} "
-                        f"({session['planned_minutes']} min, {session['status']})"
-                    )
-                    if _delete_button(
-                        row[1], f"session_delete_week_{session['session_id']}"
-                    ):
-                        if db.delete_study_session(session["session_id"]):
-                            st.rerun()
-                        else:
-                            st.error("The session could not be deleted.")
+            _render_day_sessions(
+                day_key, today, subjects, sessions_by_date.get(day_key, [])
+            )
 
             _render_day_habits(day_key)
 
     # ---------- Whole-week extras ----------
     st.divider()
-    _render_date_range_task_form(today)
-
     _render_weekly_dashboard(week_start, week_days)
 
 
@@ -804,7 +1014,7 @@ def _render_subjects_and_sessions() -> None:
                 stored_actual = int(session["actual_minutes"] or 0)
                 stored_status = session["status"]
                 can_update = date.fromisoformat(session["planned_date"]) <= today
-                row = st.columns([4, 1.6, 2.2, 0.8], vertical_alignment="center")
+                row = st.columns([4, 1.4, 2, 0.7, 0.7], vertical_alignment="center")
                 row[0].markdown(
                     f"**{session['planned_date']}** · {escape(session['topic'])} "
                     f"<small>({session['planned_minutes']} min planned)</small>",
@@ -840,11 +1050,16 @@ def _render_subjects_and_sessions() -> None:
                         st.rerun()
                     else:
                         st.error("The session could not be updated.")
-                if _delete_button(row[3], f"session_delete_{session_id}"):
+                if row[3].button("✎", key=f"session_edit_subj_{session_id}", help="Edit"):
+                    st.session_state["editing_session"] = session_id
+                    st.rerun()
+                if _delete_button(row[4], f"session_delete_{session_id}"):
                     if db.delete_study_session(session_id):
                         st.rerun()
                     else:
                         st.error("The session could not be deleted.")
+                if st.session_state.get("editing_session") == session_id:
+                    _render_session_editor(session, subject["exam_date"], "subj")
 
 
 def _render_progress(subjects: list[dict[str, Any]]) -> None:
