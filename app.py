@@ -68,10 +68,6 @@ CHART_COLORS = {
     ("Soft", "Light"): ["#26708A", "#9A6211"],
     ("Soft", "Dark"): ["#8FD7E8", "#F9D976"],
 }
-STUDY_LOG_CATEGORIES = ["LeetCode", "Striver", "Maths practice"]
-QUESTION_CATEGORIES = tuple(
-    category for category, _, _, _ in db.QUESTION_PLAN_DEFAULTS
-)
 
 
 def _update_session(
@@ -364,58 +360,6 @@ def _render_date_range_task_form(today: date) -> None:
             st.info("Matching tasks already exist for those dates.")
 
 
-def _render_study_log(day_key: str, today: date) -> None:
-    """Render one date's per-category practice log."""
-    is_future = date.fromisoformat(day_key) > today
-    saved_logs = {
-        row["category"]: row
-        for row in db.list_study_logs(day_key, day_key)
-    }
-
-    with st.expander("Study log", key=f"study_log_expander_{day_key}"):
-        if is_future:
-            st.caption("Study logging is disabled for future dates.")
-
-        with st.form(key=f"study_log_form_{day_key}"):
-            questions_by_category: dict[str, int] = {}
-            notes_by_category: dict[str, str] = {}
-            for index, category in enumerate(STUDY_LOG_CATEGORIES):
-                saved_log = saved_logs.get(category, {})
-                st.markdown(f"**{category}**")
-                questions_by_category[category] = st.number_input(
-                    "Questions done",
-                    min_value=0,
-                    value=int(saved_log.get("questions_done", 0)),
-                    step=1,
-                    key=f"study_log_questions_{day_key}_{index}",
-                    disabled=is_future,
-                )
-                notes_by_category[category] = st.text_input(
-                    "Note",
-                    value=saved_log.get("notes", ""),
-                    max_chars=120,
-                    key=f"study_log_note_{day_key}_{index}",
-                    disabled=is_future,
-                )
-
-            submitted = st.form_submit_button(
-                "Save log",
-                key=f"study_log_submit_{day_key}",
-                disabled=is_future,
-            )
-
-        if submitted:
-            for category in STUDY_LOG_CATEGORIES:
-                db.save_study_log(
-                    day_key,
-                    category,
-                    questions_by_category[category],
-                    notes_by_category[category].strip(),
-                )
-            st.session_state["study_log_notice"] = "Study log saved."
-            st.rerun()
-
-
 def _render_weekly_item_list(
     week_start: str, list_type: str, heading: str
 ) -> None:
@@ -468,100 +412,55 @@ def _render_weekly_item_list(
                 st.error("The weekly item could not be deleted.")
 
 
+def _render_day_habits(day_key: str) -> None:
+    """Habit checkboxes for the selected day only."""
+    habits = db.list_habits()
+    if not habits:
+        return
+    st.subheader("Habits")
+    checks = {
+        (row["habit_id"], row["habit_date"]): bool(row["done"])
+        for row in db.list_habit_checks(day_key, day_key)
+    }
+    for habit in habits:
+        old_value = checks.get((habit["habit_id"], day_key), False)
+        is_done = st.checkbox(
+            habit["habit_name"],
+            value=old_value,
+            key=f"habit_check_{habit['habit_id']}_{day_key}",
+        )
+        if is_done != old_value:
+            db.set_habit_check(habit["habit_id"], day_key, is_done)
+
+
 def _render_weekly_dashboard(week_start: date, week_days: list[date]) -> None:
-    """Render the weekly habits, lists, and reflection below the calendar."""
+    """Weekly lists and reflection below the selected day."""
     week_key = week_start.isoformat()
-    week_end = week_days[-1].isoformat()
 
-    with st.container(border=True, key=f"weekly-dashboard-{week_key}"):
-        st.header("Weekly check-in")
-        st.subheader("Habit tracker")
-        st.caption("Check off each habit for every day of this week.")
+    st.header("This week")
+    errands_column, problems_column = st.columns(2)
+    with errands_column:
+        _render_weekly_item_list(week_key, "errands", "Life & errands")
+    with problems_column:
+        _render_weekly_item_list(week_key, "leetcode", "LeetCode problems")
 
-        habits = db.list_habits()
-        checks = {
-            (row["habit_id"], row["habit_date"]): bool(row["done"])
-            for row in db.list_habit_checks(week_key, week_end)
-        }
-        if not habits:
-            st.info("No habits to track yet.")
-        for habit in habits:
-            st.markdown(f"**{habit['habit_name']}**")
-            day_columns = st.columns(7)
-            for column, day in zip(day_columns, week_days):
-                day_key = day.isoformat()
-                old_value = checks.get((habit["habit_id"], day_key), False)
-                is_done = column.checkbox(
-                    day.strftime("%a %d"),
-                    value=old_value,
-                    key=f"habit_check_{habit['habit_id']}_{day_key}",
-                    help=f"{habit['habit_name']} on {day_key}",
-                )
-                if is_done != old_value:
-                    db.set_habit_check(habit["habit_id"], day_key, is_done)
-
-        notes = db.get_weekly_planner(week_key)
-        st.subheader("Learning skills & big goal")
-        with st.form(key=f"weekly_skills_form_{week_key}"):
-            learning_skills = st.text_area(
-                "Learning skills",
-                value=notes["learning_skills"],
-                key=f"weekly_learning_skills_{week_key}",
-            )
-            big_goal = st.text_input(
-                "Big goal this week",
-                value=notes["big_goal"],
-                key=f"weekly_big_goal_{week_key}",
-            )
-            save_skills = st.form_submit_button(
-                "Save skills and goal",
-                key=f"weekly_skills_submit_{week_key}",
-            )
-
-        if save_skills:
-            db.save_weekly_planner(
-                week_key,
-                learning_skills.strip(),
-                big_goal.strip(),
-                notes["intention"],
-                notes["wins"],
-                notes["grateful_for"],
-            )
-            st.success("Learning skills and goal saved.")
-
-        errands_column, problems_column = st.columns(2)
-        with errands_column:
-            _render_weekly_item_list(
-                week_key, "errands", "Life & errands"
-            )
-        with problems_column:
-            _render_weekly_item_list(
-                week_key, "leetcode", "LeetCode problems"
-            )
-
-        notes = db.get_weekly_planner(week_key)
-        st.subheader("Weekly reflection")
-        with st.form(key=f"weekly_reflection_form_{week_key}"):
+    notes = db.get_weekly_planner(week_key)
+    with st.expander("Weekly reflection", key=f"weekly_reflection_expander_{week_key}"):
+        with st.form(key=f"weekly_reflection_form_{week_key}", border=False):
             intention = st.text_area(
-                "Intention",
-                value=notes["intention"],
+                "Intention", value=notes["intention"],
                 key=f"weekly_intention_{week_key}",
             )
             wins = st.text_area(
-                "Wins",
-                value=notes["wins"],
-                key=f"weekly_wins_{week_key}",
+                "Wins", value=notes["wins"], key=f"weekly_wins_{week_key}"
             )
             grateful_for = st.text_area(
-                "Grateful for",
-                value=notes["grateful_for"],
+                "Grateful for", value=notes["grateful_for"],
                 key=f"weekly_grateful_{week_key}",
             )
             save_reflection = st.form_submit_button(
-                "Save reflection",
-                key=f"weekly_reflection_submit_{week_key}",
+                "Save reflection", key=f"weekly_reflection_submit_{week_key}"
             )
-
         if save_reflection:
             db.save_weekly_planner(
                 week_key,
@@ -576,7 +475,7 @@ def _render_weekly_dashboard(week_start: date, week_days: list[date]) -> None:
 
 def _render_exam_countdown(subjects: list[dict[str, Any]], today: date) -> None:
     """Show each subject's exam date and days remaining."""
-    st.header("Days remaining to each exam")
+    st.subheader("Days to each exam")
 
     if not subjects:
         st.info("Add a subject below to see the days remaining to its exam.")
@@ -590,31 +489,27 @@ def _render_exam_countdown(subjects: list[dict[str, Any]], today: date) -> None:
         ),
     )
 
-    for subject in exam_subjects:
-        exam_day = date.fromisoformat(subject["exam_date"])
-        days_left = (exam_day - today).days
-        with st.container(
-            border=True, key=f"exam-card-{subject['subject_id']}"
-        ):
-            st.subheader(subject["subject_name"])
-            st.write(f"Exam date: {exam_day.isoformat()}")
+    columns_per_row = 4
+    for start in range(0, len(exam_subjects), columns_per_row):
+        row_subjects = exam_subjects[start:start + columns_per_row]
+        columns = st.columns(columns_per_row)
+        for column, subject in zip(columns, row_subjects):
+            exam_day = date.fromisoformat(subject["exam_date"])
+            days_left = (exam_day - today).days
             if days_left < 0:
                 days_label = "Exam over"
             elif days_left == 0:
-                days_label = "Exam today"
+                days_label = "Today!"
             else:
-                unit = "day" if days_left == 1 else "days"
-                days_label = f"{days_left} {unit} left"
-
-            if 0 <= days_left <= 7:
-                st.warning(days_label)
-            else:
-                st.write(days_label)
+                days_label = f"{days_left} {'day' if days_left == 1 else 'days'}"
+            column.metric(
+                f"{subject['subject_name']} · {exam_day.strftime('%d %b')}",
+                days_label,
+            )
 
 
 def _render_week(subjects: list[dict[str, Any]]) -> None:
     """Show focus notes and study sessions for one Monday-to-Sunday week."""
-    st.header("Weekly view")
     today = date.today()
     initial_week = _monday_of(today)
     st.session_state.setdefault("week_start", initial_week)
@@ -750,587 +645,202 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
                         else:
                             st.error("The session could not be deleted.")
 
-            _render_study_log(day_key, today)
+            _render_day_habits(day_key)
 
     # ---------- Whole-week extras ----------
     st.divider()
     _render_date_range_task_form(today)
 
-    weekly_totals = {category: 0 for category in STUDY_LOG_CATEGORIES}
-    for row in db.list_study_logs(
-        week_start.isoformat(), week_end.isoformat()
-    ):
-        if row["category"] in weekly_totals:
-            weekly_totals[row["category"]] += row["questions_done"]
-
-    st.subheader("Weekly study totals")
-    total_columns = st.columns(len(STUDY_LOG_CATEGORIES))
-    for column, category in zip(total_columns, STUDY_LOG_CATEGORIES):
-        column.metric(category, f"{weekly_totals[category]} questions")
-
     _render_weekly_dashboard(week_start, week_days)
 
 
 def _render_subjects_and_sessions() -> None:
-    """Render the existing subject and study-session management tools."""
-    st.header("Add subjects with exam dates")
+    """One card per subject, with its study sessions inside."""
+    today = date.today()
 
-    with st.form("add_subject_form"):
-        subject_name = st.text_input(
-            "Subject name", key="subject_name_input"
+    with st.form("add_subject_form", clear_on_submit=True, border=False):
+        add_columns = st.columns([4, 2.5, 2, 1.3], vertical_alignment="bottom")
+        subject_name = add_columns[0].text_input(
+            "New subject",
+            placeholder="+ New subject (press Enter to add)",
+            key="subject_name_input",
         )
-        exam_date = st.date_input("Exam date", key="subject_exam_date")
-        priority = st.selectbox(
-            "Priority",
-            ["High", "Medium", "Low"],
-            key="subject_priority",
+        exam_date = add_columns[1].date_input(
+            "Exam date", value=today, key="subject_exam_date"
         )
-        submitted = st.form_submit_button(
-            "Add subject", key="add_subject_submit"
+        priority = add_columns[2].selectbox(
+            "Priority", ["High", "Medium", "Low"], key="subject_priority"
+        )
+        submitted = add_columns[3].form_submit_button(
+            "Add", key="add_subject_submit"
         )
 
     if submitted:
         clean_name = subject_name.strip()
-        subjects = db.list_subjects()
-        errors = []
-
+        existing = db.list_subjects()
         if not clean_name:
-            errors.append("Enter a subject name.")
+            st.error("Enter a subject name.")
         elif any(
             subject["subject_name"].strip().casefold() == clean_name.casefold()
-            for subject in subjects
+            for subject in existing
         ):
-            errors.append("A subject with that name already exists.")
-
-        if exam_date < date.today():
-            errors.append("The exam date cannot be in the past.")
-
-        if errors:
-            for error in errors:
-                st.error(error)
+            st.error("A subject with that name already exists.")
+        elif exam_date < today:
+            st.error("The exam date cannot be in the past.")
         else:
             db.add_subject(clean_name, exam_date.isoformat(), priority)
             st.session_state["subject_notice"] = f"Added {clean_name}."
             st.rerun()
 
     subjects = sorted(db.list_subjects(), key=lambda subject: subject["exam_date"])
-    st.header("Subjects")
+    if not subjects:
+        st.info("No subjects yet. Add your first one above.")
+        return
 
-    if subjects:
-        st.dataframe(
-            [
-                {
-                    "Subject": subject["subject_name"],
-                    "Exam date": subject["exam_date"],
-                    "Priority": subject["priority"],
-                }
-                for subject in subjects
-            ],
-            hide_index=True,
-            width="stretch",
-            key="subjects_table",
-        )
+    sessions_by_subject: dict[int, list[dict[str, Any]]] = {}
+    for session in sorted(
+        db.list_study_sessions(), key=lambda row: row["planned_date"]
+    ):
+        sessions_by_subject.setdefault(session["subject_id"], []).append(session)
 
-        subject_by_id = {subject["subject_id"]: subject for subject in subjects}
-        subject_ids = list(subject_by_id)
-        selected_subject_id = st.selectbox(
-            "Choose a subject to delete",
-            subject_ids,
-            format_func=lambda subject_id: (
-                f"{subject_by_id[subject_id]['subject_name']} "
-                f"({subject_by_id[subject_id]['exam_date']})"
-            ),
-            key="delete_subject_picker",
-        )
+    for subject in subjects:
+        subject_id = subject["subject_id"]
+        exam_day = date.fromisoformat(subject["exam_date"])
+        days_left = (exam_day - today).days
+        subject_sessions = sessions_by_subject.get(subject_id, [])
 
-        if st.button("Delete subject", key="delete_subject_button"):
-            st.session_state["pending_delete_subject_id"] = selected_subject_id
-
-        pending_subject_id = st.session_state.get("pending_delete_subject_id")
-        pending_subject = subject_by_id.get(pending_subject_id)
-        if pending_subject is not None:
-            linked_sessions = [
-                session
-                for session in db.list_study_sessions()
-                if session["subject_id"] == pending_subject_id
-            ]
-            st.warning(
-                f"Delete {pending_subject['subject_name']}? "
-                f"This will also delete its {len(linked_sessions)} study session(s)."
+        with st.container(border=True, key=f"subject-card-{subject_id}"):
+            head_columns = st.columns([8, 0.8])
+            head_columns[0].subheader(subject["subject_name"])
+            head_columns[0].caption(
+                f"Exam {subject['exam_date']} · "
+                f"{max(days_left, 0)} day(s) left · {subject['priority']} priority"
             )
-            confirm_column, cancel_column = st.columns(2)
-            if confirm_column.button(
-                "Confirm delete", key="confirm_delete_subject"
-            ):
-                for session in linked_sessions:
-                    if not db.delete_study_session(session["session_id"]):
-                        st.error(
-                            "A study session could not be deleted. "
-                            "The subject was not deleted."
-                        )
-                        st.session_state.pop("pending_delete_subject_id", None)
-                        break
-                else:
-                    if db.delete_subject(pending_subject_id):
-                        st.session_state.pop("pending_delete_subject_id", None)
-                        st.session_state["subject_notice"] = (
-                            "Subject and its study sessions deleted."
-                        )
-                        st.rerun()
-                    st.error("The subject could not be deleted.")
-                    st.session_state.pop("pending_delete_subject_id", None)
-            if cancel_column.button("Cancel", key="cancel_delete_subject"):
-                st.session_state.pop("pending_delete_subject_id", None)
-                st.rerun()
-    elif st.session_state.get("pending_delete_subject_id") is not None:
-        st.session_state.pop("pending_delete_subject_id", None)
-    else:
-        st.info("No subjects yet. Add one using the form above.")
+            if _delete_button(head_columns[1], f"subject_delete_{subject_id}"):
+                st.session_state["pending_delete_subject_id"] = subject_id
 
-    st.header("Plan study sessions")
-    if subjects:
-        subject_by_id = {subject["subject_id"]: subject for subject in subjects}
-        subject_ids = list(subject_by_id)
-
-        with st.form("plan_session_form"):
-            planned_subject_id = st.selectbox(
-                "Subject",
-                subject_ids,
-                format_func=lambda subject_id: subject_by_id[subject_id][
-                    "subject_name"
-                ],
-                key="plan_subject_picker",
-            )
-            planned_date = st.date_input(
-                "Session date", value=date.today(), key="plan_session_date"
-            )
-            topic = st.text_input("Topic", key="plan_session_topic")
-            planned_minutes = st.number_input(
-                "Planned minutes",
-                min_value=0,
-                value=60,
-                step=15,
-                key="plan_session_minutes",
-            )
-            session_submitted = st.form_submit_button(
-                "Plan session", key="plan_session_submit"
-            )
-
-        if session_submitted:
-            clean_topic = topic.strip()
-            selected_subject = subject_by_id[planned_subject_id]
-            errors = []
-
-            if not clean_topic:
-                errors.append("Enter a topic for the study session.")
-            if planned_minutes <= 0:
-                errors.append("Planned minutes must be greater than zero.")
-            if planned_date < date.today():
-                errors.append("The session date cannot be in the past.")
-            if planned_date > date.fromisoformat(selected_subject["exam_date"]):
-                errors.append(
-                    "The session date cannot be after the subject's exam date."
+            if st.session_state.get("pending_delete_subject_id") == subject_id:
+                st.warning(
+                    f"Delete {subject['subject_name']} and its "
+                    f"{len(subject_sessions)} study session(s)?"
                 )
-
-            if errors:
-                for error in errors:
-                    st.error(error)
-            else:
-                db.add_study_session(
-                    planned_subject_id,
-                    planned_date.isoformat(),
-                    planned_minutes,
-                    0,
-                    clean_topic,
-                    status="Planned",
-                )
-                st.session_state["study_session_notice"] = (
-                    "Study session planned."
-                )
-                st.rerun()
-    else:
-        st.info("Add a subject above before planning a study session.")
-
-    sessions = db.list_study_sessions()
-    st.header("Record actual study time")
-    recordable_sessions = [
-        session
-        for session in sessions
-        if date.fromisoformat(session["planned_date"]) <= date.today()
-    ]
-
-    if recordable_sessions:
-        subjects_by_id = {
-            subject["subject_id"]: subject["subject_name"]
-            for subject in subjects
-        }
-        session_by_id = {
-            session["session_id"]: session for session in recordable_sessions
-        }
-        selected_session_id = st.selectbox(
-            "Choose a session",
-            list(session_by_id),
-            format_func=lambda session_id: (
-                f"{subjects_by_id[session_by_id[session_id]['subject_id']]} "
-                f"- {session_by_id[session_id]['topic']} "
-                f"- {session_by_id[session_id]['planned_date']}"
-            ),
-            key="record_session_picker",
-        )
-        selected_session = session_by_id[selected_session_id]
-        actual_minutes = st.number_input(
-            "Actual minutes",
-            value=int(selected_session["actual_minutes"]),
-            step=1,
-            key=f"actual_minutes_{selected_session_id}",
-            disabled=selected_session["status"] == "Missed",
-        )
-
-        if selected_session["status"] == "Missed":
-            st.info("Reset this session to Planned before recording study time.")
-
-        if st.button(
-            "Save time",
-            key="save_actual_time",
-            disabled=selected_session["status"] == "Missed",
-        ):
-            if selected_session["status"] == "Missed":
-                st.error("Missed sessions cannot have study time recorded.")
-            elif actual_minutes <= 0:
-                st.error("Actual minutes must be greater than zero.")
-            elif actual_minutes > 1440:
-                st.error("Actual minutes cannot be more than 1440.")
-            elif _update_session(
-                selected_session, actual_minutes, selected_session["status"]
-            ):
-                st.success("Actual study time saved.")
-            else:
-                st.error("The study session could not be updated.")
-    else:
-        st.info("No sessions dated today or earlier are available to record.")
-
-    sessions = db.list_study_sessions()
-    st.header("Mark sessions Completed or Missed")
-    status_sessions = [
-        session
-        for session in sessions
-        if date.fromisoformat(session["planned_date"]) <= date.today()
-    ]
-
-    if status_sessions:
-        subjects_by_id = {
-            subject["subject_id"]: subject["subject_name"]
-            for subject in subjects
-        }
-        status_session_by_id = {
-            session["session_id"]: session for session in status_sessions
-        }
-        selected_status_session_id = st.selectbox(
-            "Choose a session to update",
-            list(status_session_by_id),
-            format_func=lambda session_id: (
-                f"{subjects_by_id[status_session_by_id[session_id]['subject_id']]} "
-                f"- {status_session_by_id[session_id]['topic']} "
-                f"- {status_session_by_id[session_id]['planned_date']} "
-                f"- {status_session_by_id[session_id]['status']}"
-            ),
-            key="status_session_picker",
-        )
-        selected_status_session = status_session_by_id[selected_status_session_id]
-        completed_column, missed_column, reset_column = st.columns(3)
-
-        if completed_column.button(
-            "Mark completed", key="mark_session_completed"
-        ):
-            if selected_status_session["actual_minutes"] <= 0:
-                st.error(
-                    "Record actual study time first. If this session is Missed, "
-                    "reset it to Planned before recording time."
-                )
-            elif _update_session(
-                selected_status_session,
-                selected_status_session["actual_minutes"],
-                "Completed",
-            ):
-                st.session_state["session_status_notice"] = (
-                    "Session marked Completed."
-                )
-                st.rerun()
-            else:
-                st.error("The session status could not be updated.")
-
-        if missed_column.button("Mark missed", key="mark_session_missed"):
-            if _update_session(selected_status_session, 0, "Missed"):
-                st.session_state["session_status_notice"] = (
-                    "Session marked Missed; actual minutes set to 0."
-                )
-                st.rerun()
-            else:
-                st.error("The session status could not be updated.")
-
-        if reset_column.button(
-            "Reset to planned", key="reset_session_planned"
-        ):
-            if _update_session(
-                selected_status_session,
-                selected_status_session["actual_minutes"],
-                "Planned",
-            ):
-                st.session_state["session_status_notice"] = (
-                    "Session reset to Planned."
-                )
-                st.rerun()
-            else:
-                st.error("The session status could not be updated.")
-    else:
-        st.info("No sessions dated today or earlier are available to update.")
-
-    sessions = db.list_study_sessions()
-    if sessions:
-        subject_by_id = {
-            subject["subject_id"]: subject["subject_name"]
-            for subject in subjects
-        }
-        sessions.sort(key=lambda session: session["planned_date"])
-        st.dataframe(
-            [
-                {
-                    "Subject": subject_by_id[session["subject_id"]],
-                    "Date": session["planned_date"],
-                    "Topic": session["topic"],
-                    "Planned minutes": session["planned_minutes"],
-                    "Actual minutes": session["actual_minutes"],
-                    "Session status": session["status"],
-                }
-                for session in sessions
-            ],
-            hide_index=True,
-            width="stretch",
-            key="sessions_table",
-        )
-    else:
-        st.info("No study sessions planned yet.")
-
-
-def _daily_question_target(
-    category: str,
-    day: date,
-    plan: dict[str, Any],
-    exam_dates: set[date],
-) -> int:
-    """Return a category's target for a date, respecting exam restrictions."""
-    if day in exam_dates:
-        return 0
-
-    exam_soon = any(
-        0 < (exam_day - day).days <= 7 for exam_day in exam_dates
-    )
-    if exam_soon and category != "Maths practice":
-        return 0
-
-    target_key = "weekend_target" if day.weekday() >= 5 else "weekday_target"
-    return int(plan[target_key])
-
-
-def _question_finish_date(
-    category: str,
-    remaining: int,
-    logged_today: int,
-    plan: dict[str, Any],
-    start_date: date,
-    exam_dates: set[date],
-) -> date | None:
-    """Find the earliest finish date from weekday/weekend rates and exams."""
-    if remaining <= 0:
-        return start_date
-
-    weekday_target = int(plan["weekday_target"])
-    weekend_target = int(plan["weekend_target"])
-    weekly_target = weekday_target * 5 + weekend_target * 2
-    if weekly_target == 0:
-        return None
-
-    blocked_dates: set[date] = set()
-    for exam_day in exam_dates:
-        if exam_day < start_date:
-            continue
-        blocked_dates.add(exam_day)
-        if category != "Maths practice":
-            blocked_dates.update(
-                exam_day - timedelta(days=offset)
-                for offset in range(1, 8)
-                if exam_day - timedelta(days=offset) >= start_date
-            )
-
-    def base_target(day: date) -> int:
-        return weekend_target if day.weekday() >= 5 else weekday_target
-
-    lost_to_exams = sum(base_target(day) for day in blocked_dates)
-    remaining_today_target = _daily_question_target(
-        category, start_date, plan, exam_dates
-    )
-    today_already_counted = min(logged_today, remaining_today_target)
-    lost_questions = lost_to_exams + today_already_counted
-
-    def scheduled_total(day_count: int) -> int:
-        full_weeks, extra_days = divmod(day_count, 7)
-        total = full_weeks * weekly_target
-        for offset in range(extra_days):
-            total += base_target(
-                start_date + timedelta(days=full_weeks * 7 + offset)
-            )
-
-        last_day = start_date + timedelta(days=day_count - 1)
-        total -= sum(
-            base_target(day)
-            for day in blocked_dates
-            if day <= last_day
-        )
-        if day_count:
-            total -= today_already_counted
-        return total
-
-    max_days = (date.max - start_date).days + 1
-    high = max(
-        1,
-        ((remaining + lost_questions + weekly_target - 1) // weekly_target)
-        * 7,
-    )
-    high = min(high, max_days)
-    if scheduled_total(high) < remaining:
-        return None
-
-    low = 1
-    while low < high:
-        middle = (low + high) // 2
-        if scheduled_total(middle) >= remaining:
-            high = middle
-        else:
-            low = middle + 1
-
-    return start_date + timedelta(days=low - 1)
-
-
-def _render_question_countdown(subjects: list[dict[str, Any]]) -> None:
-    """Show remaining questions, today's target, and estimated finish dates."""
-    st.header("Question countdown")
-    plans = {
-        plan["category"]: plan for plan in db.list_question_plans()
-    }
-
-    with st.expander("Edit question plan", key="question_plan_expander"):
-        with st.form(key="question_plan_form"):
-            edited_plans: dict[str, dict[str, int]] = {}
-            for index, category in enumerate(QUESTION_CATEGORIES):
-                plan = plans[category]
-                st.markdown(f"**{category}**")
-                columns = st.columns(3)
-                edited_plans[category] = {
-                    "questions_left": columns[0].number_input(
-                        "Starting questions left",
-                        min_value=0,
-                        value=int(plan["questions_left"]),
-                        key=f"question_plan_left_{index}",
-                    ),
-                    "weekday_target": columns[1].number_input(
-                        "Per weekday",
-                        min_value=0,
-                        value=int(plan["weekday_target"]),
-                        key=f"question_plan_weekday_{index}",
-                    ),
-                    "weekend_target": columns[2].number_input(
-                        "Per weekend day",
-                        min_value=0,
-                        value=int(plan["weekend_target"]),
-                        key=f"question_plan_weekend_{index}",
-                    ),
-                }
-
-            submitted = st.form_submit_button(
-                "Save question plan", key="save_question_plan"
-            )
-
-        if submitted:
-            all_updated = True
-            for category, values in edited_plans.items():
-                if not db.update_question_plan(
-                    category,
-                    values["questions_left"],
-                    values["weekday_target"],
-                    values["weekend_target"],
+                confirm_column, cancel_column = st.columns(2)
+                if confirm_column.button(
+                    "Yes, delete", key=f"confirm_delete_subject_{subject_id}"
                 ):
-                    all_updated = False
-                    st.error(f"Could not update the {category} plan.")
-            if all_updated:
-                st.success("Question plan saved.")
-            plans = {
-                plan["category"]: plan for plan in db.list_question_plans()
-            }
+                    failed = False
+                    for session in subject_sessions:
+                        if not db.delete_study_session(session["session_id"]):
+                            failed = True
+                            break
+                    st.session_state.pop("pending_delete_subject_id", None)
+                    if failed or not db.delete_subject(subject_id):
+                        st.error("The subject could not be deleted.")
+                    else:
+                        st.session_state["subject_notice"] = "Subject deleted."
+                        st.rerun()
+                if cancel_column.button(
+                    "Cancel", key=f"cancel_delete_subject_{subject_id}"
+                ):
+                    st.session_state.pop("pending_delete_subject_id", None)
+                    st.rerun()
 
-    today = date.today()
-    exam_dates = {
-        date.fromisoformat(subject["exam_date"])
-        for subject in subjects
-    }
-    logged_totals = {category: 0 for category in QUESTION_CATEGORIES}
-    logged_today = {category: 0 for category in QUESTION_CATEGORIES}
-    for row in db.list_study_logs("0001-01-01", "9999-12-31"):
-        category = row["category"]
-        if category in logged_totals:
-            logged_totals[category] += row["questions_done"]
-            if row["log_date"] == today.isoformat():
-                logged_today[category] += row["questions_done"]
+            # ----- quick add a session -----
+            with st.form(
+                f"plan_session_form_{subject_id}",
+                clear_on_submit=True,
+                border=False,
+            ):
+                plan_columns = st.columns([2.5, 4, 1.6, 1.2], vertical_alignment="bottom")
+                planned_date = plan_columns[0].date_input(
+                    "Session date",
+                    value=today,
+                    key=f"plan_session_date_{subject_id}",
+                )
+                topic = plan_columns[1].text_input(
+                    "Topic",
+                    placeholder="+ New study session (topic)",
+                    key=f"plan_session_topic_{subject_id}",
+                )
+                planned_minutes = plan_columns[2].number_input(
+                    "Minutes",
+                    min_value=0,
+                    value=60,
+                    step=15,
+                    key=f"plan_session_minutes_{subject_id}",
+                )
+                session_submitted = plan_columns[3].form_submit_button(
+                    "Add", key=f"plan_session_submit_{subject_id}"
+                )
+            if session_submitted:
+                if not topic.strip():
+                    st.error("Enter a topic for the session.")
+                elif planned_minutes <= 0:
+                    st.error("Minutes must be greater than zero.")
+                elif planned_date < today:
+                    st.error("The session date cannot be in the past.")
+                elif planned_date > exam_day:
+                    st.error("The session date cannot be after the exam date.")
+                else:
+                    db.add_study_session(
+                        subject_id,
+                        planned_date.isoformat(),
+                        planned_minutes,
+                        0,
+                        topic.strip(),
+                        status="Planned",
+                    )
+                    st.rerun()
 
-    rows = []
-    for category in QUESTION_CATEGORIES:
-        plan = plans[category]
-        remaining = max(
-            0, int(plan["questions_left"]) - logged_totals[category]
-        )
-        today_target = _daily_question_target(
-            category, today, plan, exam_dates
-        )
-        today_target = min(
-            remaining,
-            max(0, today_target - logged_today[category]),
-        )
-        if remaining == 0:
-            finish_label = "Complete"
-        elif (
-            int(plan["weekday_target"]) == 0
-            and int(plan["weekend_target"]) == 0
-        ):
-            finish_label = "No daily target"
-        else:
-            finish_date = _question_finish_date(
-                category,
-                remaining,
-                logged_today[category],
-                plan,
-                today,
-                exam_dates,
-            )
-            finish_label = (
-                finish_date.isoformat()
-                if finish_date is not None
-                else "Beyond date range"
-            )
-
-        rows.append(
-            {
-                "Category": category,
-                "Remaining": remaining,
-                "Today's target": today_target,
-                "Finish date": finish_label,
-            }
-        )
-
-    st.dataframe(
-        rows,
-        hide_index=True,
-        width="stretch",
-        key="question_countdown_table",
-    )
+            # ----- session rows -----
+            if not subject_sessions:
+                st.caption("No study sessions yet.")
+            for session in subject_sessions:
+                session_id = session["session_id"]
+                stored_actual = int(session["actual_minutes"] or 0)
+                stored_status = session["status"]
+                can_update = date.fromisoformat(session["planned_date"]) <= today
+                row = st.columns([4, 1.6, 2.2, 0.8], vertical_alignment="center")
+                row[0].markdown(
+                    f"**{session['planned_date']}** · {escape(session['topic'])} "
+                    f"<small>({session['planned_minutes']} min planned)</small>",
+                    unsafe_allow_html=True,
+                )
+                state_tag = f"{session_id}_{stored_status}_{stored_actual}"
+                actual_input = row[1].number_input(
+                    "Actual minutes",
+                    min_value=0,
+                    max_value=1440,
+                    value=stored_actual,
+                    step=5,
+                    key=f"actual_{state_tag}",
+                    label_visibility="collapsed",
+                    disabled=(not can_update) or stored_status == "Missed",
+                    help="Actual minutes studied",
+                )
+                status_input = row[2].selectbox(
+                    "Status",
+                    ["Planned", "Completed", "Missed"],
+                    index=["Planned", "Completed", "Missed"].index(stored_status),
+                    key=f"status_{state_tag}",
+                    label_visibility="collapsed",
+                    disabled=not can_update,
+                )
+                if (status_input, actual_input) != (stored_status, stored_actual):
+                    new_actual = actual_input
+                    if status_input == "Missed":
+                        new_actual = 0
+                    elif status_input == "Completed" and new_actual <= 0:
+                        new_actual = int(session["planned_minutes"])
+                    if _update_session(session, new_actual, status_input):
+                        st.rerun()
+                    else:
+                        st.error("The session could not be updated.")
+                if _delete_button(row[3], f"session_delete_{session_id}"):
+                    if db.delete_study_session(session_id):
+                        st.rerun()
+                    else:
+                        st.error("The session could not be deleted.")
 
 
 def _render_progress(subjects: list[dict[str, Any]]) -> None:
@@ -1340,7 +850,6 @@ def _render_progress(subjects: list[dict[str, Any]]) -> None:
 
     if not sessions:
         st.info("Add a study session to compare planned and actual study time.")
-        _render_question_countdown(subjects)
         return
 
     totals_by_subject = {
@@ -1377,10 +886,8 @@ def _render_progress(subjects: list[dict[str, Any]]) -> None:
     planned_column.metric("Total planned", f"{total_planned} min")
     actual_column.metric("Total actual", f"{total_actual} min")
     percentage_column.metric("Percentage achieved", percentage)
-    _render_question_countdown(subjects)
 
 
-db.ensure_question_plan_defaults()
 db.ensure_default_habits()
 today = date.today()
 db.rollover_unfinished_tasks(today.isoformat())
@@ -1415,7 +922,6 @@ for notice_key in (
     "session_status_notice",
     "subject_notice",
     "study_session_notice",
-    "study_log_notice",
     "task_notice",
 ):
     notice = st.session_state.pop(notice_key, None)
@@ -1425,7 +931,7 @@ for notice_key in (
 _render_exam_countdown(subjects, today)
 
 week_tab, subjects_tab, progress_tab = st.tabs(
-    ["Week", "Subjects & sessions", "Progress"],
+    ["Week", "Subjects", "Progress"],
     key="planner_tabs",
 )
 

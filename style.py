@@ -201,6 +201,22 @@ def apply_styles(theme: str = "Chic", mode: str = "Light") -> None:
             white-space: nowrap !important;
         }
 
+        /* Draw our own expander arrow so it never depends on the icon font */
+        [data-testid="stExpander"] summary [data-testid="stIconMaterial"] {
+            display: none !important;
+        }
+
+        [data-testid="stExpander"] summary::before {
+            content: "▸";
+            margin-right: 0.6rem;
+            font-family: sans-serif !important;
+            color: var(--ink);
+        }
+
+        [data-testid="stExpander"] details[open] > summary::before {
+            content: "▾";
+        }
+
         h1 {
             color: var(--heading) !important;
             font-family: "Permanent Marker", cursive !important;
@@ -240,7 +256,8 @@ def apply_styles(theme: str = "Chic", mode: str = "Light") -> None:
         }
 
         /* Flat, Notion-like add rows inside the day card */
-        [class*="st-key-week-day-"] [data-testid="stForm"] {
+        [class*="st-key-week-day-"] [data-testid="stForm"],
+        [class*="st-key-subject-card-"] [data-testid="stForm"] {
             background: transparent !important;
             border: none !important;
             box-shadow: none !important;
@@ -248,7 +265,9 @@ def apply_styles(theme: str = "Chic", mode: str = "Light") -> None:
         }
 
         [class*="st-key-week-day-"] [data-testid="stForm"]::before,
-        [class*="st-key-week-day-"] [data-testid="stForm"]::after {
+        [class*="st-key-week-day-"] [data-testid="stForm"]::after,
+        [class*="st-key-subject-card-"] [data-testid="stForm"]::before,
+        [class*="st-key-subject-card-"] [data-testid="stForm"]::after {
             display: none !important;
         }
 
