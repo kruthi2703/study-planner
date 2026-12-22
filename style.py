@@ -354,6 +354,20 @@ def apply_styles(theme: str = "Chic", mode: str = "Light") -> None:
             font-style: italic;
         }
 
+        .study-clock {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 1.5rem 0;
+        }
+
+        .study-clock strong {
+            color: var(--heading);
+            font-size: clamp(3rem, 14vw, 6rem);
+            font-variant-numeric: tabular-nums;
+            line-height: 1;
+        }
+
         .task-carried-over {
             display: inline-block;
             margin-left: 0.4rem;

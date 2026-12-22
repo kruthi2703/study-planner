@@ -9,6 +9,7 @@ import streamlit as st
 
 import db
 import style
+import timer
 
 
 st.set_page_config(page_title="My Study Planner", layout="wide")
@@ -1142,6 +1143,7 @@ for notice_key in (
     "subject_notice",
     "study_session_notice",
     "task_notice",
+    "timer_notice",
 ):
     notice = st.session_state.pop(notice_key, None)
     if notice:
@@ -1149,13 +1151,16 @@ for notice_key in (
 
 _render_exam_countdown(subjects, today)
 
-week_tab, subjects_tab, progress_tab = st.tabs(
-    ["Week", "Subjects", "Progress"],
+week_tab, timer_tab, subjects_tab, progress_tab = st.tabs(
+    ["Week", "Timer", "Subjects", "Progress"],
     key="planner_tabs",
 )
 
 with week_tab:
     _render_week(subjects)
+
+with timer_tab:
+    timer.render(subjects)
 
 with subjects_tab:
     _render_subjects_and_sessions()
