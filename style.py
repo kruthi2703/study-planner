@@ -186,6 +186,21 @@ def apply_styles(theme: str = "Chic", mode: str = "Light") -> None:
             font-family: "DM Sans", sans-serif;
         }
 
+        /* Keep Streamlit's icon font so icon names never show as text */
+        [data-testid="stIconMaterial"],
+        [data-testid="stExpanderIcon"],
+        [data-testid="stExpanderIcon"] *,
+        [data-testid="stExpander"] summary [class*="st-"][aria-hidden="true"],
+        span[class*="material-symbols"] {
+            font-family: "Material Symbols Rounded", "Material Symbols Outlined" !important;
+            font-style: normal !important;
+            font-weight: 400 !important;
+            font-feature-settings: "liga" !important;
+            letter-spacing: normal !important;
+            text-transform: none !important;
+            white-space: nowrap !important;
+        }
+
         h1 {
             color: var(--heading) !important;
             font-family: "Permanent Marker", cursive !important;
@@ -222,6 +237,19 @@ def apply_styles(theme: str = "Chic", mode: str = "Light") -> None:
         [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"],
         [data-testid="stForm"] {
             padding: 1rem;
+        }
+
+        /* Flat, Notion-like add rows inside the day card */
+        [class*="st-key-week-day-"] [data-testid="stForm"] {
+            background: transparent !important;
+            border: none !important;
+            box-shadow: none !important;
+            padding: 0 !important;
+        }
+
+        [class*="st-key-week-day-"] [data-testid="stForm"]::before,
+        [class*="st-key-week-day-"] [data-testid="stForm"]::after {
+            display: none !important;
         }
 
         [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"].st-key-week-day-today {
