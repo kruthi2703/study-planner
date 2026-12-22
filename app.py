@@ -300,7 +300,7 @@ def _render_date_range_task_form(today: date) -> None:
     with st.expander(
         "Add task for date range", key="date_range_task_expander"
     ):
-        with st.form(key="date_range_task_form"):
+        with st.form(key="date_range_task_form", clear_on_submit=True):
             title = st.text_input("Task title", key="date_range_task_title")
             category = st.selectbox(
                 "Task category",
@@ -353,7 +353,9 @@ def _render_date_range_task_form(today: date) -> None:
         db.rollover_unfinished_tasks(today.isoformat())
         if added_count:
             st.session_state["task_notice"] = (
-                f"Added task for {added_count} day(s)."
+                f"Added '{clean_title}' to {added_count} day(s), "
+                f"{start_day.strftime('%d %b')} to {end_day.strftime('%d %b')}. "
+                "Pick those days in the list on the left to see it."
             )
             st.rerun()
         else:
@@ -445,19 +447,39 @@ def _render_weekly_dashboard(week_start: date, week_days: list[date]) -> None:
         _render_weekly_item_list(week_key, "leetcode", "LeetCode problems")
 
     notes = db.get_weekly_planner(week_key)
-    with st.expander("Weekly reflection", key=f"weekly_reflection_expander_{week_key}"):
+    edit_key = f"reflection_editing_{week_key}"
+    fields = (
+        ("Intention", "intention"),
+        ("Wins", "wins"),
+        ("Grateful for", "grateful_for"),
+    )
+    has_notes = any((notes[field] or "").strip() for _, field in fields)
+
+    st.subheader("Weekly reflection")
+    if has_notes and not st.session_state.get(edit_key):
+        for label, field in fields:
+            st.markdown(f"**{label}**")
+            st.markdown(escape(notes[field] or "—").replace("\n", "  \n"))
+        edit_column, clear_column, _ = st.columns([1, 1, 6])
+        if edit_column.button("Edit", key=f"reflection_edit_{week_key}"):
+            st.session_state[edit_key] = True
+            st.rerun()
+        if clear_column.button("Clear", key=f"reflection_clear_{week_key}"):
+            db.save_weekly_planner(
+                week_key, notes["learning_skills"], notes["big_goal"], "", "", ""
+            )
+            st.toast("Weekly reflection cleared.", icon="🗑️")
+            st.rerun()
+    else:
         with st.form(key=f"weekly_reflection_form_{week_key}", border=False):
-            intention = st.text_area(
-                "Intention", value=notes["intention"],
-                key=f"weekly_intention_{week_key}",
-            )
-            wins = st.text_area(
-                "Wins", value=notes["wins"], key=f"weekly_wins_{week_key}"
-            )
-            grateful_for = st.text_area(
-                "Grateful for", value=notes["grateful_for"],
-                key=f"weekly_grateful_{week_key}",
-            )
+            values = {
+                field: st.text_area(
+                    label,
+                    value=notes[field],
+                    key=f"weekly_{field}_{week_key}",
+                )
+                for label, field in fields
+            }
             save_reflection = st.form_submit_button(
                 "Save reflection", key=f"weekly_reflection_submit_{week_key}"
             )
@@ -466,11 +488,13 @@ def _render_weekly_dashboard(week_start: date, week_days: list[date]) -> None:
                 week_key,
                 notes["learning_skills"],
                 notes["big_goal"],
-                intention.strip(),
-                wins.strip(),
-                grateful_for.strip(),
+                values["intention"].strip(),
+                values["wins"].strip(),
+                values["grateful_for"].strip(),
             )
-            st.success("Weekly reflection saved.")
+            st.session_state[edit_key] = False
+            st.toast("Weekly reflection saved.", icon="✅")
+            st.rerun()
 
 
 def _render_exam_countdown(subjects: list[dict[str, Any]], today: date) -> None:
@@ -617,6 +641,7 @@ def _render_week(subjects: list[dict[str, Any]]) -> None:
                     key_day,
                     st.session_state.get(f"daily_focus_{key_day}", "").strip(),
                 )
+                st.toast("Focus saved", icon="✅")
 
             st.text_input(
                 "Focus for the day",
@@ -926,7 +951,7 @@ for notice_key in (
 ):
     notice = st.session_state.pop(notice_key, None)
     if notice:
-        st.success(notice)
+        st.toast(notice, icon="✅")
 
 _render_exam_countdown(subjects, today)
 
