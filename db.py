@@ -16,12 +16,6 @@ DEFAULT_HABITS = (
     "Read 20 minutes",
 )
 
-QUESTION_PLAN_DEFAULTS = (
-    ("LeetCode", 150, 2, 3),
-    ("Striver", 180, 3, 5),
-    ("Maths practice", 200, 10, 15),
-)
-
 
 @contextmanager
 def _connection() -> Iterator[sqlite3.Connection]:
@@ -67,11 +61,6 @@ def create_tables() -> None:
                 done INTEGER NOT NULL DEFAULT 0 CHECK (done IN (0, 1))
             );
 
-            CREATE TABLE IF NOT EXISTS daily_focus (
-                focus_date TEXT PRIMARY KEY,
-                focus_text TEXT NOT NULL
-            );
-
             CREATE TABLE IF NOT EXISTS events (
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 event_date TEXT NOT NULL,
@@ -88,22 +77,6 @@ def create_tables() -> None:
                 task_source TEXT NOT NULL DEFAULT 'manual',
                 carried_over INTEGER NOT NULL DEFAULT 0
                     CHECK (carried_over IN (0, 1))
-            );
-
-            CREATE TABLE IF NOT EXISTS study_log (
-                log_date TEXT NOT NULL,
-                category TEXT NOT NULL,
-                questions_done INTEGER NOT NULL DEFAULT 0
-                    CHECK (questions_done >= 0),
-                notes TEXT NOT NULL DEFAULT '',
-                PRIMARY KEY (log_date, category)
-            );
-
-            CREATE TABLE IF NOT EXISTS question_plan (
-                category TEXT PRIMARY KEY,
-                questions_left INTEGER NOT NULL CHECK (questions_left >= 0),
-                weekday_target INTEGER NOT NULL CHECK (weekday_target >= 0),
-                weekend_target INTEGER NOT NULL CHECK (weekend_target >= 0)
             );
 
             CREATE TABLE IF NOT EXISTS task_suppressions (
@@ -404,35 +377,6 @@ def delete_deadline(deadline_id: int) -> bool:
         return cursor.rowcount > 0
 
 
-def save_daily_focus(focus_date: str, focus_text: str) -> None:
-    """Save or replace the focus text for one date."""
-    with _connection() as connection:
-        connection.execute(
-            """
-            INSERT INTO daily_focus (focus_date, focus_text)
-            VALUES (?, ?)
-            ON CONFLICT (focus_date)
-            DO UPDATE SET focus_text = excluded.focus_text
-            """,
-            (focus_date, focus_text),
-        )
-
-
-def list_daily_focus(start_date: str, end_date: str) -> list[dict[str, Any]]:
-    """Return saved focus text between two dates, inclusive."""
-    with _connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT focus_date, focus_text
-            FROM daily_focus
-            WHERE focus_date BETWEEN ? AND ?
-            ORDER BY focus_date
-            """,
-            (start_date, end_date),
-        ).fetchall()
-        return _as_dicts(rows)
-
-
 def add_event(event_date: str, event_time: str, title: str) -> int:
     """Add an event and return its new ID."""
     with _connection() as connection:
@@ -459,6 +403,21 @@ def list_events(event_date: str) -> list[dict[str, Any]]:
             (event_date,),
         ).fetchall()
         return _as_dicts(rows)
+
+
+def next_exam_date(subject_name: str, today: str) -> str | None:
+    """Return the next date of an event titled like 'Maths (IA2)'."""
+    prefix = f"{subject_name} (IA".casefold()
+    with _connection() as connection:
+        rows = connection.execute(
+            "SELECT event_date, title FROM events "
+            "WHERE event_date >= ? ORDER BY event_date",
+            (today,),
+        ).fetchall()
+    return next(
+        (r["event_date"] for r in rows if r["title"].casefold().startswith(prefix)),
+        None,
+    )
 
 
 def delete_event(event_id: int) -> bool:
@@ -862,89 +821,6 @@ def rollover_unfinished_tasks(today: str) -> None:
                 """,
                 (today, task["task_id"]),
             )
-
-
-def save_study_log(
-    log_date: str, category: str, questions_done: int, notes: str
-) -> None:
-    """Save or replace one category's study log for a date."""
-    with _connection() as connection:
-        connection.execute(
-            """
-            INSERT INTO study_log (
-                log_date, category, questions_done, notes
-            )
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT (log_date, category)
-            DO UPDATE SET
-                questions_done = excluded.questions_done,
-                notes = excluded.notes
-            """,
-            (log_date, category, questions_done, notes),
-        )
-
-
-def list_study_logs(
-    start_date: str, end_date: str
-) -> list[dict[str, Any]]:
-    """Return study logs between two dates, inclusive."""
-    with _connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT log_date, category, questions_done, notes
-            FROM study_log
-            WHERE log_date BETWEEN ? AND ?
-            ORDER BY log_date, category
-            """,
-            (start_date, end_date),
-        ).fetchall()
-        return _as_dicts(rows)
-
-
-def ensure_question_plan_defaults() -> None:
-    """Insert default question plans without replacing saved settings."""
-    with _connection() as connection:
-        connection.executemany(
-            """
-            INSERT OR IGNORE INTO question_plan (
-                category, questions_left, weekday_target, weekend_target
-            )
-            VALUES (?, ?, ?, ?)
-            """,
-            QUESTION_PLAN_DEFAULTS,
-        )
-
-
-def list_question_plans() -> list[dict[str, Any]]:
-    """Return all question plan settings."""
-    with _connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT category, questions_left, weekday_target, weekend_target
-            FROM question_plan
-            ORDER BY category
-            """
-        ).fetchall()
-        return _as_dicts(rows)
-
-
-def update_question_plan(
-    category: str,
-    questions_left: int,
-    weekday_target: int,
-    weekend_target: int,
-) -> bool:
-    """Update a category's remaining questions and daily targets."""
-    with _connection() as connection:
-        cursor = connection.execute(
-            """
-            UPDATE question_plan
-            SET questions_left = ?, weekday_target = ?, weekend_target = ?
-            WHERE category = ?
-            """,
-            (questions_left, weekday_target, weekend_target, category),
-        )
-        return cursor.rowcount > 0
 
 
 if __name__ == "__main__":

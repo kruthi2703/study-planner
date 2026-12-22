@@ -2,16 +2,16 @@
 
 import json
 import time
-from datetime import date
 from typing import Any
 
 import streamlit as st
 
+import clock
 import db
 
 
 # The timer is saved in the database, so a page refresh does not reset it.
-IDLE = {"started_at": None, "saved_seconds": 0.0, "target": ""}
+IDLE = {"started_at": None, "saved_seconds": 0.0, "target": "", "lost": False}
 
 
 def _load() -> dict[str, Any]:
@@ -90,9 +90,19 @@ def _clock() -> None:
 
 
 def render(subjects: list[dict[str, Any]]) -> None:
-    today = date.today().isoformat()
+    today = clock.today().isoformat()
     state = _load()
     targets = _targets(subjects, today)
+
+    # The session or subject being timed is gone: pause and keep the time.
+    if state["target"] not in targets and (
+        state["started_at"] or state["saved_seconds"]
+    ):
+        state.update(
+            saved_seconds=_elapsed(state), started_at=None, target="", lost=True
+        )
+        _save(state)
+        st.session_state["timer_target"] = ""
 
     if st.session_state.get("timer_target") not in targets:
         st.session_state["timer_target"] = (
@@ -103,7 +113,13 @@ def render(subjects: list[dict[str, Any]]) -> None:
     )
     if target != state["target"]:
         state["target"] = target
+        state["lost"] = False
         _save(state)
+    if state["lost"]:
+        st.warning(
+            "What you were timing is no longer available. Your time is kept: "
+            "choose where to save it, then press Stop, or press Discard."
+        )
 
     running = state["started_at"] is not None
     started = running or state["saved_seconds"] > 0
@@ -123,7 +139,7 @@ def render(subjects: list[dict[str, Any]]) -> None:
     if not started:
         return
 
-    if second.button("Stop", key="timer_stop"):
+    if second.button("Stop", key="timer_stop", disabled=state["lost"]):
         minutes = min(int((_elapsed(state) + 30) // 60), 1440)
         if not target:
             notice = f"Timer stopped at {minutes} min. Nothing was saved."
